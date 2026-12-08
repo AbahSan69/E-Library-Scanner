@@ -2,85 +2,105 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Siswa;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Validator;
-use Illuminate\Support\Facades\Hash;
-use App\Models\User;
-use Maatwebsite\Excel\Facades\Excel;
-use App\Imports\SiswaImport;
-use Illuminate\Http\Request;
+use App\Enums\PermissionKey;
+use App\Exports\SiswaDirectoryExport;
 use App\Exports\SiswaFormatExport;
-use Exception;
-use Milon\Barcode\DNS1D;
-use SimpleSoftwareIO\QrCode\Facades\QrCode;
+use App\Imports\SiswaImport;
+use App\Models\Siswa;
+use App\Services\ActivityLogger;
+use App\Services\ClearanceService;
+use App\Services\KeanggotaanService;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Exception;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Maatwebsite\Excel\Facades\Excel;
+use SimpleSoftwareIO\QrCode\Facades\QrCode;
+use ZipStream\CompressionMethod;
+use ZipStream\OperationMode;
 use ZipStream\ZipStream;
-use ZipStream\Option\Archive;
-use ZipArchive;
-use Illuminate\Support\Facades\Cache;
 
 class SiswaController extends Controller
 {
     public function index(Request $request)
-{
-    $query = Siswa::query();
-
-    // filter pencarian
-    if ($request->filled('q')) {
-        $query->where(function ($q) use ($request) {
-            $q->where('nama', 'like', '%' . $request->q . '%')
-              ->orWhere('nisn', 'like', '%' . $request->q . '%')
-              ->orWhere('kelas', 'like', '%' . $request->q . '%');
-        });
-    }
-
-    // filter kelas
-    if ($request->filled('kelas')) {
-        $query->where('kelas', $request->kelas);
-    }
-
-    // daftar kelas untuk dropdown
-    $kelasList = Siswa::select('kelas')
-        ->distinct()
-        ->orderBy('kelas')
-        ->pluck('kelas');
-
-    $total_siswa = $query->count();
-
-    // 👉 JIKA filter kelas → TIDAK paginate
-    if ($request->filled('kelas')) {
-        $siswa = $query->orderBy('id', 'desc')->get();
-    } 
-    // 👉 JIKA TIDAK filter kelas → paginate
-    else {
-        $siswa = $query->orderBy('id', 'desc')->paginate(25);
-        $siswa->appends($request->only('q'));
-    }
-
-    // Tambah QR code (base64)
-    // foreach ($siswa as $s) {
-    //     $s->qrcode = QrCode::size(80)->generate($s->nisn);
-    // }
-
-    return view('admin.siswa.siswa', compact('siswa', 'total_siswa', 'kelasList'));
-}
-
-
-
-    public function simpan_siswa(Request $request)
     {
-        $validator = Validator::make($request->all(), [
-            'nisn'      => 'required|string|unique:siswa,nisn',
-            'nama'    => 'required',
-            'kelas' => 'required',
-            'jenis_kelamin' => 'required',
-            'tanggal_lahir' => 'required',
-            'alamat' => 'required',
-            'no_hp' => 'required',
+        $this->authorize(PermissionKey::ANGGOTA_KELOLA);
+
+        $includeArchived = $request->input('status') === 'archived' || $request->boolean('with_archived');
+        $query = $includeArchived ? Siswa::withTrashed() : Siswa::query();
+
+        if ($request->input('status') === 'archived') {
+            $query->onlyTrashed();
+        } elseif ($request->filled('status') && isset(Siswa::statusList()[$request->input('status')])) {
+            $query->where('status', $request->input('status'));
+        }
+
+        if ($request->filled('q')) {
+            $term = trim((string) $request->input('q'));
+            $query->where(function ($q) use ($term) {
+                $q->where('nama', 'like', "%{$term}%")
+                  ->orWhere('nisn', 'like', "%{$term}%")
+                  ->orWhere('nis', 'like', "%{$term}%")
+                  ->orWhere('barcode', 'like', "%{$term}%")
+                  ->orWhere('kelas', 'like', "%{$term}%");
+            });
+        }
+
+        if ($request->filled('kelas')) {
+            $query->where('kelas', $request->input('kelas'));
+        }
+
+        $kelasList = Siswa::query()
+            ->whereNotNull('kelas')
+            ->where('kelas', '!=', '')
+            ->distinct()
+            ->orderBy('kelas')
+            ->pluck('kelas');
+
+        // Ringkasan jumlah siswa aktif & bertanggungan per kelas untuk modal Arsip Kelulusan 2 langkah
+        $activeByClass = Siswa::query()
+            ->where('status', 'active')
+            ->whereNotNull('kelas')
+            ->where('kelas', '!=', '')
+            ->selectRaw('kelas, COUNT(*) as total')
+            ->groupBy('kelas')
+            ->orderBy('kelas')
+            ->pluck('total', 'kelas');
+
+        $total_siswa = (clone $query)->count();
+        $siswa = $query->orderBy('kelas')->orderBy('nama')->paginate(25)->withQueryString();
+
+        $routePrefix = auth()->user()->role_id == 2 ? 'petugas' : 'admin';
+
+        return view('siswa.siswa', [
+            'siswa'         => $siswa,
+            'total_siswa'   => $total_siswa,
+            'kelasList'     => $kelasList,
+            'activeByClass' => $activeByClass,
+            'routePrefix'   => $routePrefix,
         ]);
-    
+    }
+
+    public function simpan_siswa(Request $request, ActivityLogger $logger)
+    {
+        $this->authorize(PermissionKey::ANGGOTA_KELOLA);
+
+        $validator = Validator::make($request->all(), [
+            'nis'           => 'nullable|string|max:25',
+            'nisn'          => ['required', 'string', 'max:12', Rule::unique('siswa', 'nisn')],
+            'nama'          => 'required|string|max:100',
+            'kelas'         => 'required|string|max:100',
+            'jenis_kelamin' => 'required|in:L,P',
+            'tanggal_lahir' => 'nullable|date',
+            'alamat'        => 'nullable|string|max:100',
+            'no_hp'         => 'nullable|string|max:30',
+            'foto'          => 'nullable|file|mimes:jpg,jpeg,png|max:2048',
+        ]);
+
         if ($validator->fails()) {
             return back()->withErrors($validator)->withInput();
         }
@@ -88,60 +108,125 @@ class SiswaController extends Controller
         DB::beginTransaction();
 
         try {
-            Siswa::create([
-                'nisn'     => $request->nisn,
-                'nama'    => $request->nama,
-                'kelas' => $request->kelas,
-                'jenis_kelamin' => $request->jenis_kelamin,
-                'tanggal_lahir' => $request->tanggal_lahir,
-                'alamat' => $request->alamat,
-                'no_hp' => $request->no_hp,
-                'status'   => 'Aktif',
+            $fotoPath = $this->storePhotoSafely($request);
+            $nis      = trim((string) $request->input('nis')) ?: null;
+            $nisn     = trim((string) $request->input('nisn'));
+
+            $siswa = Siswa::create([
+                'nis'           => $nis,
+                'nisn'          => $nisn,
+                'barcode'       => Siswa::generateUniqueBarcode($nis, $nisn),
+                'nama'          => trim((string) $request->input('nama')),
+                'kelas'         => trim((string) $request->input('kelas')),
+                'jenis_kelamin' => $request->input('jenis_kelamin'),
+                'tanggal_lahir' => $request->input('tanggal_lahir') ?: null,
+                'alamat'        => trim((string) $request->input('alamat')) ?: '-',
+                'no_hp'         => trim((string) $request->input('no_hp')) ?: '-',
+                'foto_path'     => $fotoPath,
+                'status'        => 'active',
+            ]);
+
+            $logger->log('anggota.tambah', $siswa, "Menambahkan siswa {$siswa->nama} ({$siswa->nisn})", null, [
+                'nis'     => $siswa->nis,
+                'nisn'    => $siswa->nisn,
+                'barcode' => $siswa->barcode,
+                'kelas'   => $siswa->kelas,
             ]);
 
             DB::commit();
 
-            return redirect()->route('admin.siswa')
-                         ->with('toast_success', 'Data berhasil ditambahkan!');
+            $prefix = auth()->user()->role_id == 2 ? 'petugas' : 'admin';
+            return redirect()->route($prefix . '.siswa')
+                ->with('toast_success', 'Data siswa berhasil ditambahkan!');
         } catch (Exception $e) {
             DB::rollBack();
-            return redirect()->back()->with('error', 'Terjadi kesalahan saat menyimpan data.');
+            return redirect()->back()->with('toast_error', 'Terjadi kesalahan saat menyimpan data siswa.')->withInput();
         }
     }
 
-    public function import_excel(Request $request)
+    public function import_excel(Request $request, ActivityLogger $logger)
     {
+        $this->authorize(PermissionKey::ANGGOTA_KELOLA);
+
         $request->validate([
-            'file' => 'required|mimes:xlsx,xls,csv'
+            'file' => [
+                'required',
+                'file',
+                'max:5120',
+                function ($attribute, $value, $fail) {
+                    $ext  = strtolower((string) $value->getClientOriginalExtension());
+                    $mime = strtolower((string) $value->getMimeType());
+                    $allowedExts  = ['xlsx', 'xls', 'csv'];
+                    $allowedMimes = [
+                        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                        'application/vnd.ms-excel',
+                        'application/zip',
+                        'application/octet-stream',
+                        'text/csv',
+                        'text/plain',
+                        'application/csv',
+                        'text/x-csv',
+                        'text/comma-separated-values',
+                    ];
+
+                    if (!in_array($ext, $allowedExts, true) || !in_array($mime, $allowedMimes, true)) {
+                        $fail('File impor harus berformat .xlsx, .xls, atau .csv yang valid.');
+                    }
+                },
+            ],
+        ], [
+            'file.max' => 'Ukuran file impor maksimal 5 MB.',
         ]);
 
-        try {
-            Excel::import(new SiswaImport, $request->file('file'));
+        $file   = $request->file('file');
+        $ext    = strtolower((string) $file->getClientOriginalExtension());
+        $import = new SiswaImport();
 
-            // 🔥 Redirect setelah sukses
-            return redirect()->route('admin.siswa')
-                ->with('toast_success', 'Import siswa berhasil!');
-            
-        } catch (\Maatwebsite\Excel\Validators\ValidationException $e) {
-            $failures = $e->failures();
-            return redirect()->route('admin.siswa')
-                ->with('toast_error', 'Import gagal pada baris: ' . $failures[0]->row() . ' - ' . $failures[0]->errors()[0]);
+        try {
+            $import->importUploadedFile($file);
+        } catch (\Throwable $e) {
+            return back()->with('toast_error', 'Gagal memproses file Excel: ' . $e->getMessage());
         }
+
+        $logger->log('anggota.import', null, 'Impor Excel data siswa', null, [
+            'inserted' => $import->insertedCount,
+            'updated'  => $import->updatedCount,
+            'failed'   => $import->failedCount,
+        ]);
+
+        $prefix = auth()->user()->role_id == 2 ? 'petugas' : 'admin';
+        $ringkasan = "Hasil Impor Siswa: {$import->insertedCount} baru, {$import->updatedCount} diperbarui"
+            . ($import->failedCount > 0 ? ", {$import->failedCount} baris gagal." : '.');
+
+        $redirect = redirect()->route($prefix . '.siswa');
+
+        if ($import->failedCount > 0) {
+            $redirect->with('toast_warning', $ringkasan)
+                ->with('import_errors', array_slice($import->rowErrors, 0, 50));
+        } else {
+            $redirect->with('toast_success', $ringkasan);
+        }
+
+        return $redirect;
     }
 
-    public function edit_siswa(Request $request)
+    public function edit_siswa(Request $request, ActivityLogger $logger)
     {
-        $id_user = $request->id;
+        $this->authorize(PermissionKey::ANGGOTA_KELOLA);
+
+        $idSiswa = (int) $request->input('id');
+        $siswa   = Siswa::withTrashed()->findOrFail($idSiswa);
 
         $validator = Validator::make($request->all(), [
-            'nisn'     => 'required',
-            'nama'    => 'required',
-            'kelas' => 'required',
-            'jenis_kelamin' => 'required',
-            'tanggal_lahir' => 'required',
-            'alamat' => 'required',
-            'no_hp' => 'required',
-            'status'   => 'required',
+            'nis'           => 'nullable|string|max:25',
+            'nisn'          => ['required', 'string', 'max:12', Rule::unique('siswa', 'nisn')->ignore($siswa->id)],
+            'nama'          => 'required|string|max:100',
+            'kelas'         => 'required|string|max:100',
+            'jenis_kelamin' => 'required|in:L,P',
+            'tanggal_lahir' => 'nullable|date',
+            'alamat'        => 'nullable|string|max:100',
+            'no_hp'         => 'nullable|string|max:30',
+            'foto'          => 'nullable|file|mimes:jpg,jpeg,png|max:2048',
         ]);
 
         if ($validator->fails()) {
@@ -151,195 +236,238 @@ class SiswaController extends Controller
         DB::beginTransaction();
 
         try {
-            $siswa = Siswa::findOrFail($id_user);
+            $before = $siswa->only(['nis', 'nisn', 'nama', 'kelas', 'status']);
+            $nis    = trim((string) $request->input('nis')) ?: null;
+            $nisn   = trim((string) $request->input('nisn'));
 
             $data = [
-                'nisn'     => $request->nisn,
-                'nama'    => $request->nama,
-                'kelas' => $request->kelas,
-                'jenis_kelamin' => $request->jenis_kelamin,
-                'tanggal_lahir' => $request->tanggal_lahir,
-                'alamat' => $request->alamat,
-                'no_hp' => $request->no_hp,
-                'status'   => $request->status,
+                'nis'           => $nis,
+                'nisn'          => $nisn,
+                'nama'          => trim((string) $request->input('nama')),
+                'kelas'         => trim((string) $request->input('kelas')),
+                'jenis_kelamin' => $request->input('jenis_kelamin'),
+                'tanggal_lahir' => $request->input('tanggal_lahir') ?: null,
+                'alamat'        => trim((string) $request->input('alamat')) ?: '-',
+                'no_hp'         => trim((string) $request->input('no_hp')) ?: '-',
             ];
+
+            if ($request->filled('status')) {
+                $data['status'] = $request->input('status');
+            }
+
+            if ($newFoto = $this->storePhotoSafely($request)) {
+                $data['foto_path'] = $newFoto;
+            }
+
+            // Perbarui barcode bila masih memakai pola default lama dan NIS/NISN berubah
+            if (empty($siswa->barcode) || $siswa->barcode === 'SIS-' . $before['nisn'] || ($before['nis'] && $siswa->barcode === 'SIS-' . $before['nis'])) {
+                $data['barcode'] = Siswa::generateUniqueBarcode($nis, $nisn, $siswa->id);
+            }
 
             $siswa->update($data);
 
+            $logger->log('anggota.ubah', $siswa, "Memperbarui data siswa {$siswa->nama}", $before, $siswa->only(['nis', 'nisn', 'nama', 'kelas', 'status']));
+
             DB::commit();
 
-            return redirect()->route('admin.siswa')
-                         ->with('toast_success', 'Data berhasil diperbarui!')
-                         ->with('activeTab', 'akun');
+            $prefix = auth()->user()->role_id == 2 ? 'petugas' : 'admin';
+            return redirect()->route($prefix . '.siswa')
+                ->with('toast_success', 'Data siswa berhasil diperbarui!');
         } catch (Exception $e) {
             DB::rollBack();
-            return redirect()->back()
-                         ->with('error', 'Terjadi kesalahan saat menyimpan data.')
-                         ->with('activeTab', 'akun');
+            return redirect()->back()->with('toast_error', 'Terjadi kesalahan saat memperbarui data.');
         }
+    }
+
+    /**
+     * Pratinjau jumlah siswa & tanggungan sebelum Arsip Kelulusan per Kelas (Langkah 1 dari Konfirmasi 2 Langkah).
+     */
+    public function previewArsipKelas(Request $request, ClearanceService $clearanceService)
+    {
+        $this->authorize(PermissionKey::ANGGOTA_KELOLA);
+
+        $kelas = trim((string) $request->query('kelas'));
+        $siswa = Siswa::query()->where('kelas', $kelas)->orderBy('nama')->get(['id', 'nisn', 'nama', 'kelas']);
+
+        if ($siswa->isEmpty()) {
+            return response()->json([
+                'ok'           => false,
+                'total_siswa'  => 0,
+                'unsettled'    => [],
+                'message'      => 'Tidak ada siswa aktif di kelas ini.',
+            ]);
+        }
+
+        $obligations = $clearanceService->checkObligationsForMany($siswa->pluck('id')->all());
+        $unsettled   = [];
+        foreach ($siswa as $s) {
+            $ob = $obligations[$s->id];
+            if (!$ob['is_clear']) {
+                $unsettled[] = [
+                    'nisn'    => $s->nisn,
+                    'nama'    => $s->nama,
+                    'reasons' => implode(', ', $ob['reasons']),
+                ];
+            }
+        }
+
+        return response()->json([
+            'ok'              => true,
+            'kelas'           => $kelas,
+            'total_siswa'     => $siswa->count(),
+            'clear_count'     => $siswa->count() - count($unsettled),
+            'unsettled_count' => count($unsettled),
+            'unsettled'       => array_slice($unsettled, 0, 25),
+        ]);
+    }
+
+    /**
+     * Eksekusi Arsip / Kelulusan Siswa per Kelas (Langkah 2 Konfirmasi 2 Langkah: soft delete + status lulus).
+     */
+    public function arsipkanKelas(Request $request, KeanggotaanService $keanggotaanService)
+    {
+        $this->authorize(PermissionKey::ANGGOTA_KELOLA);
+
+        $data = $request->validate([
+            'kelas'             => 'required|string|max:100',
+            'tahun_lulus'       => 'required|integer|min:2000|max:2100',
+            'konfirmasi_arsip'  => 'required|in:ARSIPKAN',
+        ], [
+            'konfirmasi_arsip.in' => 'Ketik kata ARSIPKAN dengan benar pada langkah konfirmasi ke-2.',
+        ]);
+
+        $res = $keanggotaanService->arsipkanKelas(
+            $data['kelas'],
+            (int) $data['tahun_lulus'],
+            $request->boolean('paksa'),
+            (int) auth()->id()
+        );
+
+        if (!$res['ok']) {
+            return back()
+                ->with('toast_error', $res['pesan'])
+                ->with('arsip_ditahan', $res['ditahan'] ?? []);
+        }
+
+        $msg = "Kelas {$data['kelas']} berhasil diarsipkan ({$res['archived']} siswa berstatus Lulus).";
+        if (!empty($res['ditahan'])) {
+            $msg .= ' ' . count($res['ditahan']) . ' siswa ditahan karena masih memiliki tanggungan.';
+        }
+
+        return back()
+            ->with('toast_success', $msg)
+            ->with('arsip_ditahan', $res['ditahan'] ?? []);
     }
 
     public function hapus_siswa($id)
     {
-        return redirect()->route('admin.keanggotaan.index')
-        ->with('error', 'Data siswa tidak boleh dihapus. Ubah status keanggotaannya (lulus, mutasi, atau nonaktif).');
+        $prefix = auth()->user()->role_id == 2 ? 'petugas' : 'admin';
+        return redirect()->route($prefix . '.keanggotaan.index')
+            ->with('error', 'Data siswa tidak boleh dihapus permanen. Gunakan fitur Arsipkan Kelas (kelulusan) atau ubah status keanggotaan.');
     }
 
     public function download_format()
     {
-        return Excel::download(new SiswaFormatExport, 'format_import_siswa.xlsx');
+        $this->authorize(PermissionKey::ANGGOTA_KELOLA);
+        return Excel::download(new SiswaFormatExport(), 'template_import_siswa.xlsx');
     }
 
-    //QR
+    public function export_excel(Request $request)
+    {
+        $this->authorize(PermissionKey::ANGGOTA_KELOLA);
+
+        $includeArchived = $request->input('status') === 'archived' || $request->boolean('with_archived');
+
+        return Excel::download(
+            new SiswaDirectoryExport(
+                $request->input('q'),
+                $request->input('kelas'),
+                $request->input('status'),
+                $includeArchived
+            ),
+            'direktori_siswa_' . now()->format('Ymd_His') . '.xlsx'
+        );
+    }
+
     public function qrSiswa($id)
     {
-        $siswa = Siswa::findOrFail($id);
+        $this->authorize(PermissionKey::KARTU_CETAK);
+        $siswa = Siswa::withTrashed()->findOrFail($id);
 
-        $qr = QrCode::format('svg')
-            ->size(300)
-            ->generate($siswa->nisn);
+        $qr = QrCode::format('svg')->size(300)->generate($siswa->kode_kartu);
 
         return response($qr)
             ->header('Content-Type', 'image/svg+xml')
-            ->header('Content-Disposition', 'attachment; filename="'.$siswa->nisn.'.svg"');
+            ->header('Content-Disposition', 'attachment; filename="' . $siswa->kode_kartu . '.svg"');
     }
-
 
     public function qrBulk(Request $request)
     {
-        $ids = $request->ids;
-
-        if (!$ids || count($ids) == 0) {
-            return back()->with('error', 'Tidak ada data dipilih');
+        $this->authorize(PermissionKey::KARTU_CETAK);
+        $ids = $request->input('ids', []);
+        if (empty($ids)) {
+            return back()->with('toast_error', 'Tidak ada data dipilih.');
         }
 
-        $zip = new \ZipArchive;
-        $zipName = 'qr-siswa-' . time() . '.zip';
-        $zipPath = storage_path('app/' . $zipName);
+        $siswas  = Siswa::withTrashed()->whereIn('id', $ids)->get();
+        $zipName = 'qr_siswa_' . now()->format('Ymd_His') . '.zip';
 
-        if ($zip->open($zipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) === TRUE) {
+        return response()->streamDownload(function () use ($siswas, $zipName) {
+            $zip = new ZipStream(
+                operationMode: OperationMode::NORMAL,
+                defaultCompressionMethod: CompressionMethod::DEFLATE,
+                enableZip64: false,
+                defaultEnableZeroHeader: false,
+                sendHttpHeaders: false,
+                outputName: $zipName
+            );
 
-            foreach ($ids as $id) {
-                $siswa = Siswa::find($id);
-                if (!$siswa) continue;
-
-                // GUNAKAN SVG AGAR TIDAK PERLU IMAGICK
-                $qr = QrCode::format('svg')
-                    ->size(300)
-                    ->generate($siswa->nisn);
-
-                $zip->addFromString($siswa->nisn . '.svg', $qr);
+            foreach ($siswas as $siswa) {
+                $svg = QrCode::format('svg')->size(300)->generate($siswa->kode_kartu);
+                $zip->addFile(fileName: $siswa->kode_kartu . '.svg', data: (string) $svg);
             }
 
-            $zip->close();
-        }
-
-        return response()->download($zipPath)->deleteFileAfterSend(true);
+            $zip->finish();
+        }, $zipName, ['Content-Type' => 'application/zip']);
     }
 
-    //barcode siswa
     public function barcodeSiswa($id)
     {
-        $siswa = Siswa::findOrFail($id);
+        $this->authorize(PermissionKey::KARTU_CETAK);
+        $siswa = Siswa::withTrashed()->findOrFail($id);
 
-        $width = 6 * 28.35;   // 6 cm
-        $height = 3 * 28.35;  // 3 cm
-
-        $customPaper = [0, 0, $width, $height];
-
-        $pdf = PDF::loadView('admin.siswa.barcode', compact('siswa'))
+        $customPaper = [0, 0, 6 * 28.35, 3 * 28.35];
+        $pdf = Pdf::loadView('siswa.barcode', compact('siswa'))
             ->setPaper($customPaper, 'landscape');
 
-            return $pdf->download($siswa->nisn.' - '.$siswa->nama.'.pdf');
+        return $pdf->download($siswa->kode_kartu . ' - ' . $siswa->nama . '.pdf');
     }
 
-    // public function barcodeBulk(Request $request)
-    // {
-    //     $ids = $request->input('selected', []);
-    
-    //     if (empty($ids)) {
-    //         return back()->with('error', 'Tidak ada siswa dipilih');
-    //     }
-    
-    //     $siswas = Siswa::whereIn('id', $ids)->get();
-    
-    //     // File ZIP sementara di OS temp folder
-    //     $tempZip = tempnam(sys_get_temp_dir(), 'zip');
-    
-    //     $zip = new \ZipArchive;
-    //     if ($zip->open($tempZip, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== TRUE) {
-    //         return back()->with('error', 'Gagal membuka ZIP');
-    //     }
-    
-    //     foreach ($siswas as $siswa) {
-    
-    //         $pdf = PDF::loadView('admin.siswa.barcode', compact('siswa'))
-    //                   ->setPaper([0,0,160,90]);
-    
-    //         $pdfContent = $pdf->output();
-    
-    //         // Nama file aman (tanpa interpolasi)
-    //         $fileName = $siswa->nisn . ' - ' . $siswa->nama . '.pdf';
-    
-    //         $zip->addFromString($fileName, $pdfContent);
-    //     }
-    
-    //     $zip->close();
-    
-    //     $zipContent = file_get_contents($tempZip);
-    //     unlink($tempZip);
-    
-    //     return response($zipContent, 200)
-    //         ->header('Content-Type', 'application/zip')
-    //         ->header('Content-Disposition', 'attachment; filename=barcode-siswa-' . time() . '.zip')
-    //         ->header('Content-Length', strlen($zipContent));
-    // }
-
-    public function barcodeBulk(Request $request)
-{
-    $ids = $request->input('selected', []);
-
-    if (empty($ids)) {
-        return back()->with('error', 'Tidak ada siswa dipilih');
+    public function barcodeBulk(Request $request, KartuKelasController $kartuKelasController)
+    {
+        return $kartuKelasController->kartuTerpilih($request);
     }
 
-    $siswas = Siswa::whereIn('id', $ids)->get();
-
-    // Folder kerja di storage
-    $workDir = storage_path('app/barcode_tmp');
-    if (!is_dir($workDir)) {
-        mkdir($workDir, 0755, true);
+    public function downloadZipKartu(Request $request, KartuKelasController $kartuKelasController)
+    {
+        return $kartuKelasController->zipKartu($request);
     }
 
-    $zipPath = $workDir . '/barcode-siswa-' . uniqid() . '.zip';
-
-    $zip = new \ZipArchive;
-    if ($zip->open($zipPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
-        return back()->with('error', 'Gagal membuat ZIP');
-    }
-
-    foreach ($siswas as $siswa) {
-
-        $pdfPath = $workDir . '/' . $siswa->nisn . ' - ' . $siswa->nama . '.pdf';
-
-        PDF::loadView('admin.siswa.barcode', compact('siswa'))
-            ->setPaper([0, 0, 160, 90])
-            ->save($pdfPath);
-
-        if (file_exists($pdfPath)) {
-            $zip->addFile($pdfPath, basename($pdfPath));
+    protected function storePhotoSafely(Request $request): ?string
+    {
+        if (!$request->hasFile('foto') || !$request->file('foto')->isValid()) {
+            return null;
         }
+
+        $file = $request->file('foto');
+        $ext  = strtolower($file->guessExtension() ?: $file->getClientOriginalExtension() ?: 'jpg');
+        if (!in_array($ext, ['jpg', 'jpeg', 'png'], true)) {
+            $ext = 'jpg';
+        }
+
+        $filename = 'student_photos/' . Str::uuid() . '.' . $ext;
+        Storage::disk('local')->put('private/' . $filename, file_get_contents($file->getRealPath()));
+
+        return $filename;
     }
-
-    $zip->close();
-
-    // Hapus PDF setelah ZIP dibuat
-    foreach (glob($workDir . '/*.pdf') as $file) {
-        unlink($file);
-    }
-
-    return response()->download($zipPath)->deleteFileAfterSend(true);
-}
-
-
 }

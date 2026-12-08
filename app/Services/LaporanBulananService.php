@@ -51,8 +51,9 @@ class LaporanBulananService
     protected $tSiswa;
     protected $tDenda;
 
-    protected $kolomDdc;
-    protected $kolomJurusan;
+    protected ?string $kolomDdc = null;
+    protected ?string $kolomJurusan = null;
+    protected bool $schemaChecked = false;
 
     public function __construct()
     {
@@ -61,8 +62,14 @@ class LaporanBulananService
         $this->tBuku  = (new Buku)->getTable();
         $this->tSiswa = (new Siswa)->getTable();
         $this->tDenda = (new Denda)->getTable();
+    }
 
-        // Kolom opsional: dideteksi otomatis. Kalau tidak ada, filternya dinonaktifkan.
+    protected function ensureSchemaChecked(): void
+    {
+        if ($this->schemaChecked) {
+            return;
+        }
+        $this->schemaChecked = true;
         $this->kolomDdc     = $this->cariKolom($this->tBuku, ['ddc', 'klasifikasi_ddc', 'klasifikasi', 'kategori']);
         $this->kolomJurusan = $this->cariKolom($this->tSiswa, ['jurusan', 'program_keahlian', 'peminatan']);
     }
@@ -83,6 +90,7 @@ class LaporanBulananService
 
     public function filter(array $in): array
     {
+        $this->ensureSchemaChecked();
         $now = Carbon::now();
 
         $bulan = (int) (isset($in['bulan']) ? $in['bulan'] : $now->month);
@@ -122,6 +130,7 @@ class LaporanBulananService
 
     public function opsi(): array
     {
+        $this->ensureSchemaChecked();
         $ddc = [];
         if ($this->kolomDdc) {
             $c   = $this->kolomDdc;

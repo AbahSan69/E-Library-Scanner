@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Denda;
+use App\Services\ActivityLogger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -22,12 +23,12 @@ class DendaController extends Controller
             ->paginate(20)
             ->appends($request->query());
 
-        return view('admin.denda.index', compact('denda'));
+        return view('denda.index', compact('denda'));
     }
 
-    public function bayar(Denda $denda)
+    public function bayar(Denda $denda, ActivityLogger $logger)
     {
-        DB::transaction(function () use ($denda) {
+        DB::transaction(function () use ($denda, $logger) {
             $d = Denda::lockForUpdate()->findOrFail($denda->id);
 
             abort_unless(
@@ -41,18 +42,26 @@ class DendaController extends Controller
                 'dibayar_pada'  => now(),
                 'diterima_oleh' => auth()->id(),
             ]);
+
+            $logger->log(
+                'denda.bayar',
+                $d,
+                "Pembayaran denda #{$d->id} sebesar Rp " . number_format((float) $d->total_denda, 0, ',', '.'),
+                ['status' => Denda::UNPAID],
+                ['status' => Denda::PAID]
+            );
         });
 
-        return back()->with('success', 'Pembayaran denda dicatat.');
+        return back()->with('success', 'Pembayaran denda dicatat.')->with('toast_success', 'Pembayaran denda dicatat.');
     }
 
-    public function dispensasi(Request $request, Denda $denda)
+    public function dispensasi(Request $request, Denda $denda, ActivityLogger $logger)
     {
         $data = $request->validate([
             'alasan_dispensasi' => 'required|string|min:5|max:500',
         ]);
 
-        DB::transaction(function () use ($denda, $data) {
+        DB::transaction(function () use ($denda, $data, $logger) {
             $d = Denda::lockForUpdate()->findOrFail($denda->id);
 
             abort_unless(
@@ -66,8 +75,16 @@ class DendaController extends Controller
                 'alasan_dispensasi' => $data['alasan_dispensasi'],
                 'dispensasi_oleh'   => auth()->id(),
             ]);
+
+            $logger->log(
+                'denda.dispensasi',
+                $d,
+                "Dispensasi denda #{$d->id}: {$data['alasan_dispensasi']}",
+                ['status' => Denda::UNPAID],
+                ['status' => Denda::WAIVED]
+            );
         });
 
-        return back()->with('success', 'Denda dihapus dengan dispensasi.');
+        return back()->with('success', 'Denda dihapus dengan dispensasi.')->with('toast_success', 'Denda dihapus dengan dispensasi.');
     }
 }

@@ -10,14 +10,9 @@ use Carbon\Carbon;
 
 class FineCalculator
 {
-    /**
-     * Hari terlambat = hari sejak H+1 jatuh tempo sampai tanggal akhir,
-     * dikurangi hari yang dikecualikan dan masa toleransi, minimal 0.
-     * Berbasis tanggal (jam diabaikan).
-     */
     public function hitungHariTerlambat(Carbon $jatuhTempo, Carbon $akhir, ?SystemSetting $s = null): int
     {
-        $s ??= SystemSetting::current();
+        $cfg = $this->resolveConfig($s);
 
         $mulai = $jatuhTempo->copy()->startOfDay()->addDay();
         $akhir = $akhir->copy()->startOfDay();
@@ -27,7 +22,7 @@ class FineCalculator
         }
 
         $libur = [];
-        if ($s->exclude_holidays) {
+        if ($cfg['exclude_holidays']) {
             $libur = HariLibur::whereBetween('tanggal', [$mulai->toDateString(), $akhir->toDateString()])
                 ->pluck('tanggal')
                 ->map(fn ($d) => Carbon::parse($d)->toDateString())
@@ -36,34 +31,40 @@ class FineCalculator
 
         $hari = 0;
         for ($d = $mulai->copy(); $d->lte($akhir); $d->addDay()) {
-            if ($s->exclude_saturday && $d->isSaturday()) continue;
-            if ($s->exclude_sunday && $d->isSunday()) continue;
-            if (in_array($d->toDateString(), $libur, true)) continue;
+            if ($cfg['exclude_saturday'] && $d->isSaturday()) {
+                continue;
+            }
+            if ($cfg['exclude_sunday'] && $d->isSunday()) {
+                continue;
+            }
+            if (in_array($d->toDateString(), $libur, true)) {
+                continue;
+            }
             $hari++;
         }
 
-        return max(0, $hari - (int) $s->grace_period_days);
+        return max(0, $hari - $cfg['grace_period_days']);
     }
 
-    /**
-     * Catat denda FINAL untuk $qty eksemplar yang dikembalikan pada $waktu.
-     * Panggil saat petugas memindai pengembalian. Mengembalikan null jika tidak telat.
-     */
     public function catatPengembalian(DetailPeminjaman $detail, int $qty, ?Carbon $waktu = null): ?Denda
     {
         $detail->loadMissing('peminjaman');
         $waktu ??= now();
-        $s = SystemSetting::current();
+        $cfg = $this->resolveConfig();
 
-        // peminjaman.tanggal_kembali dipakai sebagai tanggal jatuh tempo
         $jatuhTempo = Carbon::parse($detail->peminjaman->tanggal_kembali);
-        $hari = $this->hitungHariTerlambat($jatuhTempo, $waktu, $s);
+        $hari = $this->hitungHariTerlambat($jatuhTempo, $waktu);
 
         if ($hari === 0) {
             return null;
         }
 
-        $tarif = (int) $s->fine_rate_per_day;
+        $tarif      = $cfg['fine_rate_per_day'];
+        $perBuku    = $hari * $tarif;
+        if ($cfg['max_fine_per_book'] > 0) {
+            $perBuku = min($perBuku, $cfg['max_fine_per_book']);
+        }
+        $totalDenda = $perBuku * max(1, $qty);
 
         return Denda::create([
             'detail_peminjaman_id' => $detail->id,
@@ -73,34 +74,36 @@ class FineCalculator
             'qty_terlambat'        => $qty,
             'hari_terlambat'       => $hari,
             'tarif_per_hari'       => $tarif,
-            'total_denda'          => $hari * $tarif * $qty,
+            'total_denda'          => $totalDenda,
             'status'               => Denda::UNPAID,
         ]);
     }
 
-    /**
-     * Hitung ulang denda BERJALAN untuk sisa eksemplar yang belum dikembalikan.
-     * Dipanggil cron harian dan setelah pengembalian parsial.
-     */
     public function hitungBerjalan(DetailPeminjaman $detail): ?Denda
     {
         $detail->loadMissing('peminjaman');
-        $s = SystemSetting::current();
+        $cfg = $this->resolveConfig();
 
         $berjalan = Denda::where('detail_peminjaman_id', $detail->id)
             ->where('is_final', false)
             ->first();
 
         $jatuhTempo = Carbon::parse($detail->peminjaman->tanggal_kembali);
-        $hari = $this->hitungHariTerlambat($jatuhTempo, now(), $s);
+        $hari = $this->hitungHariTerlambat($jatuhTempo, now());
 
         if ($detail->status !== 'Dipinjam' || $detail->qty < 1 || $hari === 0) {
-            $berjalan?->delete();
+            if ($berjalan) {
+                $berjalan->delete();
+            }
             return null;
         }
 
-        $qty   = (int) $detail->qty;
-        $tarif = (int) $s->fine_rate_per_day;
+        $qty     = (int) $detail->qty;
+        $tarif   = $cfg['fine_rate_per_day'];
+        $perBuku = $hari * $tarif;
+        if ($cfg['max_fine_per_book'] > 0) {
+            $perBuku = min($perBuku, $cfg['max_fine_per_book']);
+        }
 
         return Denda::updateOrCreate(
             ['detail_peminjaman_id' => $detail->id, 'is_final' => false],
@@ -109,9 +112,35 @@ class FineCalculator
                 'qty_terlambat'  => $qty,
                 'hari_terlambat' => $hari,
                 'tarif_per_hari' => $tarif,
-                'total_denda'    => $hari * $tarif * $qty,
+                'total_denda'    => $perBuku * $qty,
                 'status'         => Denda::UNPAID,
             ]
         );
+    }
+
+    protected function resolveConfig(?SystemSetting $explicit = null): array
+    {
+        if ($explicit !== null) {
+            return [
+                'fine_rate_per_day' => (int) $explicit->fine_rate_per_day,
+                'grace_period_days' => (int) $explicit->grace_period_days,
+                'max_fine_per_book' => 0,
+                'exclude_saturday'  => (bool) $explicit->exclude_saturday,
+                'exclude_sunday'    => (bool) $explicit->exclude_sunday,
+                'exclude_holidays'  => (bool) $explicit->exclude_holidays,
+            ];
+        }
+
+        /** @var LibrarySettingService $svc */
+        $svc = app(LibrarySettingService::class);
+
+        return [
+            'fine_rate_per_day' => $svc->getInt('fine_rate_per_day', 1000),
+            'grace_period_days' => $svc->getInt('grace_period_days', 0),
+            'max_fine_per_book' => $svc->getInt('max_fine_per_book', 0),
+            'exclude_saturday'  => $svc->getBool('exclude_saturday', false),
+            'exclude_sunday'    => $svc->getBool('exclude_sunday', false),
+            'exclude_holidays'  => $svc->getBool('exclude_holidays', false),
+        ];
     }
 }

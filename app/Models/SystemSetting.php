@@ -7,7 +7,13 @@ use Illuminate\Database\Eloquent\Model;
 class SystemSetting extends Model
 {
     protected $table = 'system_settings';
-    protected $guarded = [];
+    protected $fillable = [
+        'fine_rate_per_day',
+        'grace_period_days',
+        'exclude_saturday',
+        'exclude_sunday',
+        'exclude_holidays',
+    ];
 
     protected $attributes = [
         'fine_rate_per_day' => 1000,

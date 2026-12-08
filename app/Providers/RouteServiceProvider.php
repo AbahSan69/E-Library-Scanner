@@ -59,5 +59,14 @@ class RouteServiceProvider extends ServiceProvider
         RateLimiter::for('api', function (Request $request) {
             return Limit::perMinute(60)->by(optional($request->user())->id ?: $request->ip());
         });
+
+        RateLimiter::for('login', function (Request $request) {
+            $key = mb_strtolower(trim((string) $request->input('name'))) . '|' . $request->ip();
+            return Limit::perMinute(5)->by($key);
+        });
+
+        RateLimiter::for('kiosk-scan', function (Request $request) {
+            return Limit::perMinute(30)->by($request->ip());
+        });
     }
 }

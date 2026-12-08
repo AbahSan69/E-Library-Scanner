@@ -26,7 +26,7 @@ class Denda extends Model
     ];
 
     public function detail()   { return $this->belongsTo(DetailPeminjaman::class, 'detail_peminjaman_id'); }
-    public function siswa()    { return $this->belongsTo(Siswa::class); }
+    public function siswa()    { return $this->belongsTo(Siswa::class)->withTrashed(); }
     public function penerima() { return $this->belongsTo(User::class, 'diterima_oleh'); }
     public function pemberiDispensasi() { return $this->belongsTo(User::class, 'dispensasi_oleh'); }
 

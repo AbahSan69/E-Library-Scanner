@@ -1,11 +1,14 @@
 <?php
 
 namespace App\Http\Controllers;
+use App\Http\Requests\StorePeminjamanRequest;
 use App\Models\Denda;
 use App\Models\Siswa;
 use App\Models\Buku;
 use App\Models\Peminjaman;
 use App\Models\DetailPeminjaman;
+use App\Services\SirkulasiService;
+use DomainException;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
@@ -61,102 +64,47 @@ class PeminjamanController extends Controller
 
         // 📄 Pagination & total
         $peminjaman = $query->orderBy('id', 'desc')->paginate(25);
-        $total_peminjaman = $query->count();
+        $total_peminjaman = $peminjaman->total();
 
         // agar query ikut terbawa di pagination
         $peminjaman->appends($request->only('q', 'today', 'start_date', 'end_date', 'status'));
 
-        return view('admin.peminjaman.index', compact('peminjaman', 'siswa', 'buku', 'total_peminjaman'));
+        return view('peminjaman.index', compact('peminjaman', 'siswa', 'buku', 'total_peminjaman'));
     }
 
-    public function simpan_peminjaman(Request $request)
+    public function simpan_peminjaman(StorePeminjamanRequest $request, SirkulasiService $sirkulasi)
     {
-        $siswa = Siswa::findOrFail($request->siswa_id);
-
-        if (!$siswa->bolehMeminjam()) {
-            return back()->with('toast_error', 'Anggota sudah tidak aktif/lulus')->withInput();
-        }
-
-        if (Denda::punyaTunggakan($siswa->id)) {
-            $total = Denda::totalTunggakan($siswa->id);
-
-            return back()->withErrors([
-                'denda' => 'Peminjaman ditolak: ada denda belum lunas sebesar Rp '
-                    . number_format($total, 0, ',', '.'),
-                ])->withInput();
-        }
-
-        $validator = Validator::make($request->all(), [
-            'siswa_id'         => 'required|exists:siswa,id',
-            'barcodes'         => 'required',
-            'tanggal_kembali'  => 'required|date|after_or_equal:today',
-        ]);
-
-        if ($validator->fails()) {
-            return back()->withErrors($validator)->withInput();
-        }
-
-        $daftarBarcode = json_decode($request->barcodes, true);
-        if (empty($daftarBarcode)) {
-            return back()->with('toast_error', 'Tidak ada buku yang discan!');
-        }
-
-        DB::beginTransaction();
-
         try {
-            // simpan data utama peminjaman
-            $peminjaman = Peminjaman::create([
-                'siswa_id'        => $request->siswa_id,
-                'tanggal_pinjam'  => now(),
-                'tanggal_kembali' => $request->tanggal_kembali,
-                'status'          => 'Dipinjam',
-            ]);
+            $sirkulasi->pinjam(
+                (int) $request->validated()['siswa_id'],
+                $request->parsedItems(),
+                $request->validated()['tanggal_kembali'],
+                auth()->id()
+            );
 
-            // simpan setiap buku di detail
-            foreach ($daftarBarcode as $b) {
-                $kode = $b['kode'];
-                $qty  = isset($b['qty']) && $b['qty'] > 0 ? (int)$b['qty'] : 1;
-                $buku = Buku::where('no_barcode', $kode)->first();
+            $route = ((int) optional(auth()->user())->role_id === 2) ? 'petugas.peminjaman' : 'admin.peminjaman';
 
-                if (!$buku) {
-                    DB::rollBack();
-                    return back()->with('toast_error', "Buku dengan barcode {$kode} tidak ditemukan!");
-                }
-
-                if ($buku->stok < 1) {
-                    DB::rollBack();
-                    return back()->with('toast_error', "Stok buku '{$buku->judul}' habis!");
-                }
-
-                // kurangi stok
-                $buku->decrement('stok', $qty);
-                //update buku
-                $buku->refresh();
-                //cek jika stok 0
-                if ($buku->stok <= 0) {
-                    $buku->update(['status' => 'Dipinjam']);
-                }
-
-
-                // simpan ke tabel detail
-                DetailPeminjaman::create([
-                    'id_peminjaman' => $peminjaman->id,
-                    'buku_id'       => $buku->id,
-                    'qty'           => $qty,
-                    'status'          => 'Dipinjam',
-                ]);
-            }
-
-            DB::commit();
-
-            return redirect()->route('admin.peminjaman')
+            return redirect()->route($route)
                 ->with('toast_success', 'Peminjaman berhasil disimpan!');
+        } catch (DomainException $e) {
+            return back()->with('toast_error', $e->getMessage())->withInput();
         } catch (\Illuminate\Validation\ValidationException $e) {
-            DB::rollBack();
             return back()->with('toast_error', collect($e->errors())->flatten()->first())->withInput();
         } catch (Exception $e) {
-            DB::rollBack();
-            return back()->with('toast_error', 'Terjadi kesalahan: ' . $e->getMessage());
+            return back()->with('toast_error', 'Terjadi kesalahan: ' . $e->getMessage())->withInput();
+        }
+    }
+
+    public function perpanjang(Peminjaman $peminjaman, SirkulasiService $sirkulasi)
+    {
+        try {
+            $sirkulasi->perpanjang($peminjaman, auth()->id());
+
+            return back()->with('toast_success', 'Masa peminjaman berhasil diperpanjang!');
+        } catch (DomainException $e) {
+            return back()->with('toast_error', $e->getMessage());
+        } catch (Exception $e) {
+            return back()->with('toast_error', 'Gagal memperpanjang peminjaman: ' . $e->getMessage());
         }
     }
 
@@ -196,7 +144,7 @@ class PeminjamanController extends Controller
         }
     }
 
-    public function hapus_peminjaman($id)
+    public function hapus_peminjaman($id, SirkulasiService $sirkulasi)
     {
         $peminjaman = Peminjaman::find($id);
 
@@ -204,21 +152,18 @@ class PeminjamanController extends Controller
             return redirect()->back()->with('toast_error', 'Data tidak ditemukan!');
         }
 
-        $buku = Buku::where('id', $peminjaman->buku_id);
+        try {
+            $sirkulasi->batalkan($peminjaman, auth()->id());
 
-        if (!$buku) {
-            return redirect()->back()->with('toast_error', 'Data tidak ditemukan!');
+            $route = ((int) optional(auth()->user())->role_id === 2) ? 'petugas.peminjaman' : 'admin.peminjaman';
+
+            return redirect()->route($route)
+                ->with('toast_success', 'Peminjaman berhasil dibatalkan dan stok dikembalikan!');
+        } catch (DomainException $e) {
+            return redirect()->back()->with('toast_error', $e->getMessage());
+        } catch (Exception $e) {
+            return redirect()->back()->with('toast_error', 'Gagal membatalkan peminjaman: ' . $e->getMessage());
         }
-
-        $data = [
-            'status' => 'Tersedia'
-        ];
-
-        $buku->update($data);
-
-        $peminjaman->delete();
-        return redirect()->route('admin.peminjaman')
-                         ->with('toast_success', 'Data Berhasil Dihapus!');
     }
 
     public function cariSiswa(Request $request)
@@ -332,7 +277,7 @@ public function show_siswa($nisn)
 
     public function coba()
     {
-        return view('admin.peminjaman.tambah');
+        return view('peminjaman.tambah');
     }
 
 }

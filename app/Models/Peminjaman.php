@@ -11,11 +11,16 @@ class Peminjaman extends Model
 {
     use BlokirAnggotaNonaktif;
     protected $table = 'peminjaman';
-    protected $fillable = ['siswa_id', 'tanggal_pinjam','tanggal_kembali','status'];
+    protected $fillable = ['siswa_id', 'tanggal_pinjam', 'tanggal_kembali', 'status', 'renewal_count', 'renewed_at'];
+
+    protected $casts = [
+        'renewal_count' => 'integer',
+        'renewed_at'    => 'datetime',
+    ];
 
     public function siswa()
     {
-        return $this->belongsTo(Siswa::class);
+        return $this->belongsTo(Siswa::class)->withTrashed();
     }
 
     public function detail()

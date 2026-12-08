@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\LaporanBulananService;
+use App\Services\LibrarySettingService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 
@@ -20,7 +21,7 @@ class LaporanBulananController extends Controller
         $data         = $this->svc->susun($request->all());
         $data['opsi'] = $this->svc->opsi();
 
-        return view('admin.laporan.index', $data);
+        return view('laporan.index', $data);
     }
 
     /**
@@ -31,25 +32,45 @@ class LaporanBulananController extends Controller
     public function pdf(Request $request)
     {
         $data        = $this->svc->susun($request->all());
-        $data['cfg'] = config('laporan');
-        $nama        = $this->namaFile($data['f'], 'pdf');
+        $settings    = app(LibrarySettingService::class);
+        $baseCfg     = config('laporan');
+        $logoSetting = (string) $settings->get('school_logo_path', $baseCfg['logo']);
 
-        $logoPath = public_path(config('laporan.logo'));
+        $data['cfg'] = array_replace_recursive($baseCfg, [
+            'pemerintah' => $settings->get('school_government', $baseCfg['pemerintah']),
+            'dinas'      => $settings->get('school_department', $baseCfg['dinas']),
+            'sekolah'    => $settings->get('school_name', $baseCfg['sekolah']),
+            'alamat'     => $settings->get('school_address', $baseCfg['alamat']),
+            'kontak'     => $settings->get('school_contact', $baseCfg['kontak']),
+            'kota'       => $settings->get('school_city', $baseCfg['kota']),
+            'logo'       => $logoSetting,
+            'kepala_sekolah' => [
+                'nama' => $settings->get('principal_name') ?: $baseCfg['kepala_sekolah']['nama'],
+                'nip'  => $settings->get('principal_nip') ?: $baseCfg['kepala_sekolah']['nip'],
+            ],
+            'pustakawan' => [
+                'nama' => $settings->get('head_librarian_name') ?: $baseCfg['pustakawan']['nama'],
+                'nip'  => $settings->get('head_librarian_nip') ?: $baseCfg['pustakawan']['nip'],
+            ],
+        ]);
+        $nama = $this->namaFile($data['f'], 'pdf');
+
+        $logoPath = public_path($logoSetting);
 
         if (app()->bound('dompdf.wrapper')) {
             $data['logo']     = is_file($logoPath) ? $logoPath : null;
             $data['htmlMode'] = false;
 
             return app('dompdf.wrapper')
-                ->loadView('admin.laporan.pdf', $data)
+                ->loadView('laporan.pdf', $data)
                 ->setPaper('a4', 'landscape')
                 ->stream($nama);
         }
 
-        $data['logo']     = is_file($logoPath) ? asset(config('laporan.logo')) : null;
+        $data['logo']     = is_file($logoPath) ? asset($logoSetting) : null;
         $data['htmlMode'] = true;
 
-        return view('admin.laporan.pdf', $data);
+        return view('laporan.pdf', $data);
     }
 
     /**

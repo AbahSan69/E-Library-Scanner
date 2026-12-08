@@ -2,17 +2,26 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\PermissionKey;
+use App\Http\Requests\UpdateBukuRequest;
 use App\Models\Buku;
+use App\Models\FakturPembelian;
+use App\Models\KategoriBuku;
+use App\Models\StokPenyesuaian;
+use App\Services\PengadaanBukuService;
+use App\Services\StockLedgerService;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Response;
+use Illuminate\Validation\Rule;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Imports\BukuImport;
 use Intervention\Image\ImageManagerStatic as Image;
 use Milon\Barcode\DNS1D;
 use App\Exports\BukuFormatExport;
+use App\Exports\BukuKatalogExport;
 use Exception;
 
 
@@ -20,32 +29,55 @@ class BukuController extends Controller
 {
     public function index(Request $request)
     {
-        $query = Buku::query();
+        $query = Buku::filterKatalog($request->q, $request->kategori);
 
-        // jika ada pencarian
-        if ($request->has('q') && !empty($request->q)) {
-            $query->where('judul', 'like', '%' . $request->q . '%')
-              ->orWhere('isbn', 'like', '%' . $request->q . '%')
-              ->orWhere('pengarang', 'like', '%' . $request->q . '%')
-              ->orWhere('penerbit', 'like', '%' . $request->q . '%');
-        }
-        
-        $total_buku = $query->count();
-        $buku = $query->orderBy('id', 'desc')->paginate(25);
+        $total_buku = (clone $query)->count();
+
+        $buku = $query->with('kategori')
+            ->denganPengadaanTerakhir()
+            ->orderBy('buku.id', 'desc')
+            ->paginate(25);
 
         // agar parameter pencarian ikut di pagination
-        $buku->appends($request->only('q'));
+        $buku->appends($request->only('q', 'kategori'));
 
-        return view('admin.buku.buku', compact('buku', 'total_buku'));
+        // tab faktur: halaman sendiri (faktur_page) supaya tidak bentrok dengan katalog
+        $faktur = FakturPembelian::withCount('details')
+            ->with('details.buku')
+            ->orderByDesc('tanggal')->orderByDesc('id')
+            ->paginate(10, ['*'], 'faktur_page')
+            ->withQueryString()
+            ->fragment('faktur');
+
+        return view('buku.buku', [
+            'buku'                 => $buku,
+            'total_buku'           => $total_buku,
+            'total_eksemplar'      => Buku::sum('stok'),
+            'kategori_list'        => KategoriBuku::orderBy('nama')->get(),
+            'kode_buku_berikutnya' => Buku::kodeBerikutnya(),
+            'faktur'               => $faktur,
+            'total_faktur'         => $faktur->total(),
+        ]);
     }
 
 
-    public function simpan_buku(Request $request)
+    public function simpan_buku(Request $request, PengadaanBukuService $service)
     {
         $validator = Validator::make($request->all(), [
-            'isbn'        => 'nullable|string|unique:buku,isbn',
-            'judul'       => 'required|string',
-            'pengarang'   => 'required|string',
+            'kode_buku'         => 'nullable|string|max:30|unique:buku,kode_buku',
+            'isbn'              => 'nullable|string|unique:buku,isbn',
+            'judul'             => 'required|string',
+            'pengarang'         => 'required|string',
+            'penerbit'          => 'nullable|string',
+            'tahun_terbit'      => 'nullable|digits:4',
+            'lokasi_rak'        => 'required|string',
+            'kategori_id'       => 'nullable|exists:kategori_buku,id',
+            'stok'              => 'required|integer|min:1',
+            // data pengadaan: wajib lengkap kalau no_faktur diisi
+            'no_faktur'         => 'nullable|string|max:100',
+            'harga'             => 'nullable|integer|min:0|required_with:no_faktur',
+            'sumber_dana'       => ['nullable', Rule::in(FakturPembelian::SUMBER_DANA), 'required_with:no_faktur'],
+            'tanggal_pembelian' => 'nullable|date|required_with:no_faktur',
         ]);
 
         if ($validator->fails()) {
@@ -59,84 +91,108 @@ class BukuController extends Controller
 
         if ($exists) {
             return back()
-                ->with('toast_error', "Buku '{$request->judul}' oleh '{$request->pengarang}' sudah ada.")
+                ->with('toast_error', "Buku '{$request->judul}' oleh '{$request->pengarang}' sudah ada. Untuk menambah stok, catat lewat Faktur Pembelian.")
                 ->withInput();
         }
 
-        DB::beginTransaction();
-
         try {
-            // Simpan buku baru dengan placeholder barcode
-            $book = Buku::create([
-                'isbn'         => $request->isbn ?? null,
-                'judul'        => $request->judul,
-                'pengarang'    => $request->pengarang,
-                'penerbit'     => $request->penerbit,
-                'tahun_terbit' => $request->tahun_terbit,
-                'lokasi_rak'   => $request->lokasi_rak,
-                'status'       => $request->status,
-                'stok'         => $request->stok,
-                'no_barcode'   => 'temp',
-            ]);
+            // transaksi + pembuatan faktur (kalau no_faktur diisi) ada di service;
+            // barcode EAN13 dibuat oleh hook created() di model Buku
+            $service->tambahJudulBaru($validator->validated());
 
-            // Generate barcode EAN13
-            $book->no_barcode = generateEAN13($book->id);
-            $book->save();
+            $route = ((int) optional(auth()->user())->role_id === 2) ? 'petugas.buku' : 'admin.buku';
 
-            DB::commit();
-
-            return redirect()->route('admin.buku')
+            return redirect()->route($route)
                 ->with('toast_success', 'Data berhasil ditambahkan!');
         } catch (Exception $e) {
-            DB::rollBack();
             return redirect()->back()
-                ->with('toast_error', 'Terjadi kesalahan: ' . $e->getMessage());
+                ->with('toast_error', 'Terjadi kesalahan: ' . $e->getMessage())
+                ->withInput();
         }
     }
 
 
-    public function edit_buku(Request $request)
+    public function edit_buku(UpdateBukuRequest $request)
     {
-        $id_buku = $request->id;
-
-        $validator = Validator::make($request->all(), [
-            'judul' => 'required',
-            'isbn' => 'nullable|string',
-        ]);
-
-        if ($validator->fails()) {
-            return back()->withErrors($validator)->withInput();
-        }
+        $validated = $request->validated();
 
         DB::beginTransaction();
 
         try {
-            $buku = Buku::findOrFail($id_buku);
+            $buku = Buku::findOrFail($validated['id']);
 
-            $data = [
-                'isbn' => $request->isbn,
-                'judul' => $request->judul,
-                'pengarang' => $request->pengarang,
-                'penerbit' => $request->penerbit,
-                'tahun_terbit' => $request->tahun_terbit,
-                'lokasi_rak' => $request->lokasi_rak,
-                'status' => $request->status,
-                'stok' =>$request->stok
-            ];
-
-            $buku->update($data);
+            $buku->update([
+                'isbn'         => $validated['isbn'] ?? null,
+                'judul'        => $validated['judul'],
+                'pengarang'    => $validated['pengarang'],
+                'penerbit'     => $validated['penerbit'] ?? null,
+                'tahun_terbit' => $validated['tahun_terbit'] ?? null,
+                'lokasi_rak'   => $validated['lokasi_rak'] ?? null,
+                'kategori_id'  => $validated['kategori_id'] ?? null,
+                // stok & status sengaja tidak diubah langsung di sini: dikelola oleh StockLedgerService
+            ]);
 
             DB::commit();
 
-            return redirect()->route('admin.buku')
+            $route = ((int) optional(auth()->user())->role_id === 2) ? 'petugas.buku' : 'admin.buku';
+
+            return redirect()->route($route)
                          ->with('toast_success', 'Data buku berhasil diperbarui!')
                          ->with('activeTab', 'akun');
         } catch (Exception $e) {
             DB::rollBack();
             return redirect()->back()
-                         ->with('error', 'Terjadi kesalahan saat menyimpan data.')
+                         ->with('toast_error', 'Terjadi kesalahan saat menyimpan data: ' . $e->getMessage())
                          ->with('activeTab', 'akun');
         }
+    }
+
+    /**
+     * Koreksi stok manual (buku hilang/rusak/hasil stock opname).
+     * Wajib pakai alasan, berotorisasi stok.koreksi, dan tercatat di ledger stock_mutations + stok_penyesuaian.
+     */
+    public function sesuaikan_stok(Request $request, StockLedgerService $ledger)
+    {
+        $this->authorize(PermissionKey::STOK_KOREKSI);
+
+        $data = $request->validate([
+            'id'        => 'required|exists:buku,id',
+            'stok_baru' => 'required|integer|min:0',
+            'alasan'    => 'required|string|max:255',
+        ]);
+
+        try {
+            $buku = Buku::findOrFail($data['id']);
+            $sebelum = (int) $buku->stok_tercatat;
+            $sesudah = (int) $data['stok_baru'];
+
+            if ($sebelum === $sesudah) {
+                return back()->with('toast_error', 'Stok baru sama dengan stok tercatat saat ini, tidak ada yang diubah.');
+            }
+
+            $penyesuaian = StokPenyesuaian::create([
+                'buku_id'      => $buku->id,
+                'stok_sebelum' => $sebelum,
+                'stok_sesudah' => $sesudah,
+                'selisih'      => $sesudah - $sebelum,
+                'alasan'       => $data['alasan'],
+                'user_id'      => auth()->id(),
+            ]);
+
+            $ledger->reconcileStock(
+                $buku,
+                $sesudah,
+                $data['alasan'],
+                (int) $penyesuaian->id,
+                (int) auth()->id()
+            );
+        } catch (\DomainException $e) {
+            return back()->with('toast_error', $e->getMessage());
+        } catch (Exception $e) {
+            return back()->with('toast_error', 'Gagal menyesuaikan stok: ' . $e->getMessage());
+        }
+
+        return redirect()->route($this->routePrefix() . '.buku')->with('toast_success', 'Stok berhasil disesuaikan dan tercatat di ledger mutasi.');
     }
 
     public function hapus_buku($id)
@@ -148,7 +204,8 @@ class BukuController extends Controller
         }
 
         $buku->delete();
-        return redirect()->route('admin.buku')
+        $route = ((int) optional(auth()->user())->role_id === 2) ? 'petugas.buku' : 'admin.buku';
+        return redirect()->route($route)
                          ->with('toast_success', 'Data Berhasil Dihapus!');
     }
 
@@ -156,36 +213,17 @@ class BukuController extends Controller
     public function cetak($id)
     {
         $book = Buku::findOrFail($id);
-        return view('admin.buku.cetak', compact('book'));
+        return view('buku.cetak', compact('book'));
     }
 
     // Download PDF
     public function cetakPdf($id)
     {
         $book = Buku::findOrFail($id);
-        $pdf = Pdf::loadView('admin.buku.cetak_pdf', compact('book'))
+        $pdf = Pdf::loadView('buku.cetak_pdf', compact('book'))
                   ->setPaper('A7', 'portrait'); // kertas kecil label
         return $pdf->download('label-'.$book->no_barcode.'.pdf');
     }
-
-    // public function downloadBarcode($id)
-    // {
-    //     $book = Buku::findOrFail($id);
-
-    //     // Generate barcode base64
-    //     $barcode = DNS1D::getBarcodePNG($book->no_barcode, 'EAN13', 3, 100);
-
-    //     // Konversi base64 ke binary
-    //     $imageData = base64_decode($barcode);
-
-    //     // Nama file
-    //     $fileName = 'barcode_' . $book->no_barcode . '.png';
-
-    //     // Return response sebagai download gambar
-    //     return response($imageData)
-    //         ->header('Content-Type', 'image/png')
-    //         ->header('Content-Disposition', 'attachment; filename="' . $fileName . '"');
-    // }
 
     public function import_excel(Request $request)
     {
@@ -196,21 +234,30 @@ class BukuController extends Controller
         try {
             Excel::import(new BukuImport, $request->file('file'));
 
-            return redirect()->route('admin.buku')
+            return redirect()->route($this->routePrefix() . '.buku')
                 ->with('toast_success', 'Import buku berhasil!');
 
         } catch (\Maatwebsite\Excel\Validators\ValidationException $e) {
             $failures = $e->failures();
-            return redirect()->route('admin.buku')
+            return redirect()->route($this->routePrefix() . '.buku')
                 ->with('toast_error', 'Import gagal pada baris: ' .
                     $failures[0]->row() . ' - ' . $failures[0]->errors()[0]);
         } catch (Exception $e) {
-            return redirect()->route('admin.buku')
+            return redirect()->route($this->routePrefix() . '.buku')
                 ->with('toast_error', 'Kesalahan: ' . $e->getMessage());
         }
     }
 
 
+
+    // Download katalog ke Excel (ikut filter pencarian & kategori yang sedang aktif)
+    public function export_excel(Request $request)
+    {
+        return Excel::download(
+            new BukuKatalogExport($request->q, $request->kategori),
+            'katalog_buku_' . now()->format('Ymd_His') . '.xlsx'
+        );
+    }
 
     // public function generate($code)
     // {
@@ -287,7 +334,7 @@ class BukuController extends Controller
 
         $books = Buku::whereIn('id', $ids)->get();
 
-        $pdf = PDF::loadView('admin.buku.bulk_barcode', compact('books'))
+        $pdf = PDF::loadView('buku.bulk_barcode', compact('books'))
             ->setPaper('a4', 'portrait'); // tetap A4 agar muat 3 label
 
         return $pdf->download('barcode_buku.pdf');
@@ -304,7 +351,7 @@ class BukuController extends Controller
         // Ukuran kertas custom 14x7 cm (dalam points)
         $customPaper = [0, 0, 14 * 28.35, 7 * 28.35];
 
-        $pdf = PDF::loadView('admin.buku.barcode', compact('book'))
+        $pdf = PDF::loadView('buku.barcode', compact('book'))
             ->setPaper($customPaper, 'portrait');
 
         return $pdf->download('barcode_buku_' . $book->no_barcode . '.pdf');

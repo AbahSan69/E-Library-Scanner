@@ -69,10 +69,12 @@ trait StatusAnggota
 
     protected static function bootStatusAnggota()
     {
-        static::deleting(function () {
-            throw new \RuntimeException(
-                'Data anggota tidak boleh dihapus permanen. Ubah status keanggotaannya (lulus, mutasi, atau nonaktif).'
-            );
+        static::deleting(function ($model) {
+            if (!method_exists($model, 'isForceDeleting') || $model->isForceDeleting()) {
+                throw new \RuntimeException(
+                    'Data anggota tidak boleh dihapus permanen. Gunakan arsip/kelulusan (soft delete) atau ubah status keanggotaannya.'
+                );
+            }
         });
     }
 

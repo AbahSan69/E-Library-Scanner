@@ -3,21 +3,24 @@
 namespace App\Exports;
 
 use Maatwebsite\Excel\Concerns\FromCollection;
+use Maatwebsite\Excel\Concerns\ShouldAutoSize;
+use Maatwebsite\Excel\Concerns\WithColumnFormatting;
 use Maatwebsite\Excel\Concerns\WithHeadings;
+use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 
-class SiswaFormatExport implements FromCollection, WithHeadings
+class SiswaFormatExport implements FromCollection, WithHeadings, WithColumnFormatting, ShouldAutoSize
 {
     public function collection()
     {
-        // Baris contoh agar pengguna tahu formatnya
         return collect([
             [
-                '1234567890',
+                '240001',
+                '0012345678',
                 'Budi Santoso',
-                '10A',
+                'X IPA 1',
                 'L',
-                '2008-05-20',
-                'Jl. Merdeka No. 1',
+                '2009-05-20',
+                'Jl. Raya Citeureup No. 10',
                 '081234567890',
                 'Aktif',
             ],
@@ -27,6 +30,7 @@ class SiswaFormatExport implements FromCollection, WithHeadings
     public function headings(): array
     {
         return [
+            'nis',
             'nisn',
             'nama',
             'kelas',
@@ -35,6 +39,16 @@ class SiswaFormatExport implements FromCollection, WithHeadings
             'alamat',
             'no_hp',
             'status',
+        ];
+    }
+
+    public function columnFormats(): array
+    {
+        return [
+            'A' => NumberFormat::FORMAT_TEXT,
+            'B' => NumberFormat::FORMAT_TEXT,
+            'F' => NumberFormat::FORMAT_TEXT,
+            'H' => NumberFormat::FORMAT_TEXT,
         ];
     }
 }

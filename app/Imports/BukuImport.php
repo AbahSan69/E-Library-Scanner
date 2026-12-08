@@ -3,6 +3,7 @@
 namespace App\Imports;
 
 use App\Models\Buku;
+use App\Services\StockLedgerService;
 use Illuminate\Support\Facades\Validator;
 use Maatwebsite\Excel\Concerns\ToModel;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
@@ -30,16 +31,30 @@ class BukuImport implements ToModel, WithHeadingRow, WithValidation,  WithCalcul
             return null;
         }
 
-        return new Buku([
-            'isbn'        => $row['isbn'] ?? null,
-            'judul'       => $row['judul'],
-            'pengarang'   => $row['pengarang'],
-            'penerbit'    => $row['penerbit'],
-            'tahun_terbit'=> $row['tahun_terbit'],
-            'lokasi_rak'  => $row['lokasi_rak'],
-            'stok'        => $row['stok'] ?? 1,
-            'status'      => $row['status'] ?? 'Tersedia',
+        $stokAwal = max(0, (int) ($row['stok'] ?? 1));
+
+        $buku = Buku::create([
+            'isbn'          => $row['isbn'] ?? null,
+            'judul'         => $row['judul'],
+            'pengarang'     => $row['pengarang'] ?? '-',
+            'penerbit'      => $row['penerbit'] ?? null,
+            'tahun_terbit'  => $row['tahun_terbit'] ?? null,
+            'lokasi_rak'    => $row['lokasi_rak'] ?? null,
+            'stok'          => 0,
+            'stok_tercatat' => 0,
+            'status'        => 'Tersedia',
         ]);
+
+        if ($stokAwal > 0) {
+            app(StockLedgerService::class)->recordInitialStock(
+                $buku,
+                $stokAwal,
+                auth()->id(),
+                'Import Excel katalog buku'
+            );
+        }
+
+        return null;
     }
 
     public function rules(): array

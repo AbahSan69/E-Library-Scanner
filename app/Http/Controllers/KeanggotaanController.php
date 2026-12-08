@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\PermissionKey;
 use App\Models\Siswa;
 use App\Services\KeanggotaanService;
 use Carbon\Carbon;
@@ -22,13 +23,16 @@ class KeanggotaanController extends Controller
 
     public function index(Request $request)
     {
-        $q = Siswa::query();
+        $this->authorize(PermissionKey::ANGGOTA_KELOLA);
+        $q = Siswa::withTrashed();
 
         $kata = trim((string) $request->input('q'));
         if ($kata !== '') {
             $q->where(function ($w) use ($kata) {
                 $w->where('nama', 'like', '%' . $kata . '%')
-                  ->orWhere('nisn', 'like', '%' . $kata . '%');
+                  ->orWhere('nisn', 'like', '%' . $kata . '%')
+                  ->orWhere('nis', 'like', '%' . $kata . '%')
+                  ->orWhere('barcode', 'like', '%' . $kata . '%');
             });
         }
 
@@ -47,17 +51,20 @@ class KeanggotaanController extends Controller
         $siswa      = $q->orderBy('nama')->paginate(25)->withQueryString();
         $tanggungan = $this->svc->tanggungan($siswa->pluck('id')->all());
 
-        $kelasList = Siswa::query()->whereNotNull('kelas')->where('kelas', '!=', '')
+        $kelasList = Siswa::withTrashed()->whereNotNull('kelas')->where('kelas', '!=', '')
             ->distinct()->orderBy('kelas')->pluck('kelas');
 
-        $ringkas = Siswa::query()->selectRaw('status, COUNT(*) as n')->groupBy('status')->pluck('n', 'status');
+        $ringkas = Siswa::withTrashed()->selectRaw('status, COUNT(*) as n')->groupBy('status')->pluck('n', 'status');
 
-        return view('admin.keanggotaan.index', [
-            'siswa'      => $siswa,
-            'tanggungan' => $tanggungan,
-            'kelasList'  => $kelasList,
-            'ringkas'    => $ringkas,
-            'filter'     => ['q' => $kata, 'status' => $status, 'kelas' => $kelas],
+        $isPetugas = (int) optional(auth()->user())->role_id === 2;
+
+        return view('keanggotaan.index', [
+            'siswa'       => $siswa,
+            'tanggungan'  => $tanggungan,
+            'kelasList'   => $kelasList,
+            'ringkas'     => $ringkas,
+            'filter'      => ['q' => $kata, 'status' => $status, 'kelas' => $kelas],
+            'routePrefix' => $isPetugas ? 'petugas' : 'admin',
         ]);
     }
 
@@ -67,9 +74,13 @@ class KeanggotaanController extends Controller
 
     public function kenaikan()
     {
-        return view('admin.keanggotaan.kenaikan', [
-            'rombel' => $this->svc->rombelAktif(),
-            'log'    => $this->svc->logTerakhir(15),
+        $this->authorize(PermissionKey::ANGGOTA_KELOLA);
+        $isPetugas = (int) optional(auth()->user())->role_id === 2;
+
+        return view('keanggotaan.kenaikan', [
+            'rombel'      => $this->svc->rombelAktif(),
+            'log'         => $this->svc->logTerakhir(15),
+            'routePrefix' => $isPetugas ? 'petugas' : 'admin',
         ]);
     }
 
@@ -184,41 +195,8 @@ class KeanggotaanController extends Controller
     // Surat Keterangan Bebas Pustaka
     // ------------------------------------------------------------------
 
-    public function bebasPustaka(Siswa $siswa)
+    public function bebasPustaka(int $siswaId, ClearanceController $clearanceController)
     {
-        $surat = $this->svc->terbitkanBebasPustaka($siswa, auth()->id());
-
-        if ($surat === null) {
-            $tg = $this->svc->tanggungan([$siswa->id])[$siswa->id];
-
-            return back()
-                ->with('error', 'Surat Bebas Pustaka tidak dapat dibuat: masih ada tanggungan.')
-                ->with('tanggungan_siswa', ['nama' => $siswa->nama, 'data' => $tg]);
-        }
-
-        $data = [
-            'siswa'    => $siswa,
-            'surat'    => $surat,
-            'cfg'      => config('laporan'),
-            'bulan'    => KeanggotaanService::NAMA_BULAN,
-        ];
-
-        $logoPath = public_path(config('laporan.logo'));
-        $nama     = 'bebas-pustaka-' . $siswa->nisn . '.pdf';
-
-        if (app()->bound('dompdf.wrapper')) {
-            $data['logo']     = is_file($logoPath) ? $logoPath : null;
-            $data['htmlMode'] = false;
-
-            return app('dompdf.wrapper')
-                ->loadView('admin.keanggotaan.bebas-pustaka', $data)
-                ->setPaper('a4', 'portrait')
-                ->stream($nama);
-        }
-
-        $data['logo']     = is_file($logoPath) ? asset(config('laporan.logo')) : null;
-        $data['htmlMode'] = true;
-
-        return view('admin.keanggotaan.bebas-pustaka', $data);
+        return $clearanceController->cetakSiswa($siswaId);
     }
 }

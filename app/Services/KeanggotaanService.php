@@ -36,7 +36,8 @@ class KeanggotaanService
     protected $tDet;
     protected $tBuku;
     protected $tDenda;
-    protected $siswaPunyaUpdatedAt;
+    protected $siswaPunyaUpdatedAt = null;
+    protected bool $archiveOnGraduate = false;
 
     public function __construct()
     {
@@ -45,8 +46,14 @@ class KeanggotaanService
         $this->tDet   = (new DetailPeminjaman)->getTable();
         $this->tBuku  = (new Buku)->getTable();
         $this->tDenda = (new Denda)->getTable();
+    }
 
-        $this->siswaPunyaUpdatedAt = Schema::hasColumn($this->tSiswa, 'updated_at');
+    protected function hasSiswaUpdatedAt(): bool
+    {
+        if ($this->siswaPunyaUpdatedAt === null) {
+            $this->siswaPunyaUpdatedAt = Schema::hasColumn($this->tSiswa, 'updated_at');
+        }
+        return $this->siswaPunyaUpdatedAt;
     }
 
     // ------------------------------------------------------------------
@@ -100,32 +107,25 @@ class KeanggotaanService
             return $out;
         }
 
-        foreach (array_chunk(array_values($ids), 500) as $chunk) {
-            $buku = DB::table($this->tDet . ' as d')
-                ->join($this->tPem . ' as p', 'p.id', '=', 'd.id_peminjaman')
-                ->join($this->tBuku . ' as b', 'b.id', '=', 'd.buku_id')
-                ->whereIn('p.siswa_id', $chunk)
-                ->where('d.status', 'Dipinjam')
-                ->select('p.siswa_id', 'b.judul', 'd.qty', 'p.tanggal_kembali as jatuh_tempo')
-                ->orderBy('p.tanggal_kembali')
-                ->get();
+        /** @var ClearanceService $clearance */
+        $clearance = app(ClearanceService::class);
+        $checked   = $clearance->checkObligationsForMany($ids);
 
-            foreach ($buku as $b) {
-                $out[$b->siswa_id]['buku'][] = $b;
+        foreach ($checked as $sid => $info) {
+            $mergedBooks = [];
+            foreach (array_merge($info['reading_loans'], $info['textbook_loans']) as $item) {
+                $mergedBooks[] = (object) [
+                    'siswa_id'    => $sid,
+                    'judul'       => $item['judul'],
+                    'qty'         => $item['qty'],
+                    'jatuh_tempo' => $item['due_date'],
+                ];
             }
-
-            $denda = DB::table($this->tDenda)
-                ->whereIn('siswa_id', $chunk)
-                ->where('is_final', 1)
-                ->where('status', Denda::UNPAID)
-                ->groupBy('siswa_id')
-                ->selectRaw('siswa_id, COUNT(*) as n, COALESCE(SUM(total_denda), 0) as total')
-                ->get();
-
-            foreach ($denda as $d) {
-                $out[$d->siswa_id]['denda_n']     = (int) $d->n;
-                $out[$d->siswa_id]['denda_total'] = (int) $d->total;
-            }
+            $out[$sid] = [
+                'buku'        => $mergedBooks,
+                'denda_n'     => (int) $info['unpaid_fines_count'],
+                'denda_total' => (int) round($info['unpaid_fines_total']),
+            ];
         }
 
         return $out;
@@ -270,7 +270,7 @@ class KeanggotaanService
                 }
 
                 $upd = ['kelas' => $it['tgt']];
-                if ($this->siswaPunyaUpdatedAt) {
+                if ($this->hasSiswaUpdatedAt()) {
                     $upd['updated_at'] = $now;
                 }
                 DB::table($this->tSiswa)->whereIn('id', $ids)->update($upd);
@@ -350,7 +350,13 @@ class KeanggotaanService
                     'status_note'       => 'Lulus tahun ' . $tahun,
                     'tahun_lulus'       => $tahun,
                 ];
-                if ($this->siswaPunyaUpdatedAt) {
+                if (Schema::hasColumn($this->tSiswa, 'graduated_at')) {
+                    $upd['graduated_at'] = $now;
+                }
+                if (Schema::hasColumn($this->tSiswa, 'deleted_at') && !empty($this->archiveOnGraduate)) {
+                    $upd['deleted_at'] = $now;
+                }
+                if ($this->hasSiswaUpdatedAt()) {
                     $upd['updated_at'] = $now;
                 }
                 DB::table($this->tSiswa)->whereIn('id', $chunk)->update($upd);
@@ -375,6 +381,96 @@ class KeanggotaanService
             'lulus'   => count($lulus),
             'ditahan' => $ditahan,
             'batch'   => $batch,
+        ];
+    }
+
+    /**
+     * Arsipkan / luluskan siswa per kelas (soft delete + status graduated) dengan cek tanggungan.
+     */
+    public function arsipkanKelas(string $kelas, int $tahun, bool $paksa, ?int $userId): array
+    {
+        $kelas = trim($kelas);
+        if ($kelas === '') {
+            return ['ok' => false, 'pesan' => 'Pilih rombel/kelas yang akan diarsipkan.'];
+        }
+
+        $siswa = Siswa::query()
+            ->where('kelas', $kelas)
+            ->orderBy('nama')
+            ->get();
+
+        if ($siswa->isEmpty()) {
+            return ['ok' => false, 'pesan' => "Tidak ditemukan siswa aktif pada kelas {$kelas}."];
+        }
+
+        /** @var ClearanceService $clearance */
+        $clearance = app(ClearanceService::class);
+        $obligations = $clearance->checkObligationsForMany($siswa->pluck('id')->all());
+
+        $archived = [];
+        $held     = [];
+
+        foreach ($siswa as $s) {
+            $ob = $obligations[$s->id];
+            if (!$ob['is_clear'] && !$paksa) {
+                $held[] = (object) [
+                    'id'      => $s->id,
+                    'nisn'    => $s->nisn,
+                    'nama'    => $s->nama,
+                    'kelas'   => $s->kelas,
+                    'reasons' => $ob['reasons'],
+                ];
+                continue;
+            }
+            $archived[] = $s;
+        }
+
+        if (empty($archived)) {
+            return [
+                'ok'      => false,
+                'pesan'   => "Seluruh siswa di kelas {$kelas} masih memiliki tanggungan perpustakaan (pinjaman/denda). Selesaikan tanggungan terlebih dahulu.",
+                'ditahan' => $held,
+            ];
+        }
+
+        $batch = (string) Str::uuid();
+        $now   = Carbon::now();
+
+        DB::transaction(function () use ($archived, $tahun, $batch, $userId, $now, $obligations) {
+            foreach ($archived as $s) {
+                $ob = $obligations[$s->id];
+                $s->status            = 'graduated';
+                $s->status_changed_at = $now;
+                $s->tahun_lulus       = $tahun;
+                $s->graduated_at      = $now;
+                $s->status_note       = "Diarsipkan / Lulus tahun {$tahun}" . (!$ob['is_clear'] ? ' (dengan catatan tanggungan)' : '');
+                $s->save();
+                $s->delete(); // Soft delete (arsip non-destruktif)
+
+                DB::table('siswa_status_log')->insert($this->barisLog($s->id, 'lulus', $batch, $userId, [
+                    'dari_kelas'  => $s->kelas,
+                    'ke_kelas'    => $s->kelas,
+                    'dari_status' => 'active',
+                    'ke_status'   => 'graduated',
+                    'alasan'      => $s->status_note,
+                ]));
+            }
+        });
+
+        app(ActivityLogger::class)->log(
+            'anggota.arsip_kelas',
+            null,
+            "Arsip kelulusan kelas {$kelas}: " . count($archived) . " siswa diarsipkan, " . count($held) . " siswa ditahan",
+            ['kelas' => $kelas],
+            ['archived_count' => count($archived), 'held_count' => count($held), 'tahun' => $tahun, 'batch' => $batch],
+            $userId
+        );
+
+        return [
+            'ok'       => true,
+            'archived' => count($archived),
+            'ditahan'  => $held,
+            'batch'    => $batch,
         ];
     }
 
@@ -413,7 +509,7 @@ class KeanggotaanService
             if ($status === 'active') {
                 $upd['tahun_lulus'] = null;
             }
-            if ($this->siswaPunyaUpdatedAt) {
+            if ($this->hasSiswaUpdatedAt()) {
                 $upd['updated_at'] = $now;
             }
             DB::table($this->tSiswa)->where('id', $siswa->id)->update($upd);
@@ -443,7 +539,7 @@ class KeanggotaanService
 
         DB::transaction(function () use ($siswa, $kelasBaru, $alasan, $userId, $now) {
             $upd = ['kelas' => $kelasBaru];
-            if ($this->siswaPunyaUpdatedAt) {
+            if ($this->hasSiswaUpdatedAt()) {
                 $upd['updated_at'] = $now;
             }
             DB::table($this->tSiswa)->where('id', $siswa->id)->update($upd);
@@ -468,32 +564,19 @@ class KeanggotaanService
      */
     public function terbitkanBebasPustaka(Siswa $siswa, $userId)
     {
-        $tg = $this->tanggungan([$siswa->id])[$siswa->id];
-        if (self::adaTanggungan($tg)) {
+        /** @var ClearanceService $clearance */
+        $clearance = app(ClearanceService::class);
+        try {
+            $cert = $clearance->issueCertificate($siswa, (int) ($userId ?: auth()->id()));
+            return [
+                'nomor'       => $cert->certificate_number,
+                'tanggal'     => $cert->issued_at,
+                'status'      => $cert->status,
+                'certificate' => $cert,
+            ];
+        } catch (\DomainException $e) {
             return null;
         }
-
-        $hariIni = Carbon::today();
-
-        $log = DB::table('siswa_status_log')
-            ->where('siswa_id', $siswa->id)->where('tipe', 'bebas_pustaka')
-            ->whereRaw('DATE(created_at) = ?', [$hariIni->toDateString()])
-            ->orderBy('id', 'desc')->first();
-
-        if ($log && $log->nomor_surat) {
-            return ['nomor' => $log->nomor_surat, 'tanggal' => $hariIni];
-        }
-
-        $id = DB::table('siswa_status_log')->insertGetId($this->barisLog($siswa->id, 'bebas_pustaka', null, $userId, [
-            'dari_kelas' => $siswa->kelas, 'ke_kelas' => $siswa->kelas,
-            'dari_status' => $siswa->getAttribute('status'), 'ke_status' => $siswa->getAttribute('status'),
-            'alasan' => 'Penerbitan Surat Keterangan Bebas Pustaka',
-        ]));
-
-        $nomor = sprintf('%03d/BP/PERPUS/%s/%d', $id, self::BULAN_ROMAWI[$hariIni->month], $hariIni->year);
-        DB::table('siswa_status_log')->where('id', $id)->update(['nomor_surat' => $nomor]);
-
-        return ['nomor' => $nomor, 'tanggal' => $hariIni];
     }
 
     // ------------------------------------------------------------------
