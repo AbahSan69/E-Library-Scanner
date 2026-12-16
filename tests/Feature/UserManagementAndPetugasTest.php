@@ -132,7 +132,8 @@ class UserManagementAndPetugasTest extends TestCase
             ->post(route('admin.simpan_akun'), [
                 'name'     => 'Petugas Baru',
                 'email'    => 'petugas.baru@example.com',
-                'password' => 'secret123',
+                'password'              => 'secret123',
+                'password_confirmation' => 'secret123',
                 'status'   => 'inactive',
                 'role'     => 2,
             ])

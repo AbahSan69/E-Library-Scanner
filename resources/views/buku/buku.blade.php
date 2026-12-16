@@ -135,7 +135,27 @@
                 <strong>Sinkronisasi otomatis stok &amp; faktur.</strong>
                 Setiap faktur pembelian yang disimpan menambah jumlah stok buku di katalog. Data buku lama tetap aman.
               </div>
-              <span class="fw-bold text-nowrap">Total Koleksi: {{ number_format($total_eksemplar ?? 0, 0, ',', '.') }} Eks</span>
+              <div class="d-flex flex-wrap gap-2 align-items-center">
+                <span class="badge bg-primary-light text-light">Bacaan: {{ number_format($total_bacaan ?? 0, 0, ',', '.') }} Eks</span>
+                <span class="badge bg-warning-light text-warning">Paket: {{ number_format($total_paket ?? 0, 0, ',', '.') }} Eks</span>
+                <span class="fw-bold text-nowrap">Total: {{ number_format($total_eksemplar ?? 0, 0, ',', '.') }} Eks</span>
+              </div>
+            </div>
+
+            {{-- Filter Cepat Jenis Koleksi --}}
+            <div class="d-flex flex-wrap gap-2 mb-3 bg-white border rounded-4 shadow-sm p-2">
+              <a href="{{ route($prefix . '.buku', request()->only('q', 'kategori')) }}"
+                 class="btn btn-sm {{ empty($jenis) ? 'btn-primary' : 'btn-alt-secondary' }}">
+                Semua Koleksi
+              </a>
+              <a href="{{ route($prefix . '.buku', array_merge(request()->only('q', 'kategori'), ['jenis' => 'bacaan'])) }}"
+                 class="btn btn-sm {{ ($jenis ?? '') === 'bacaan' ? 'btn-primary' : 'btn-alt-secondary' }}">
+                <i class="fa fa-book me-1"></i> Buku Bacaan
+              </a>
+              <a href="{{ route($prefix . '.buku', array_merge(request()->only('q', 'kategori'), ['jenis' => 'paket'])) }}"
+                 class="btn btn-sm {{ ($jenis ?? '') === 'paket' ? 'btn-warning' : 'btn-alt-secondary' }}">
+                <i class="fa fa-layer-group me-1"></i> Buku Paket (Teks/BOS)
+              </a>
             </div>
 
             {{-- Toolbar katalog --}}
@@ -145,6 +165,7 @@
 
       {{-- Cari & filter --}}
       <form action="{{ route($prefix . '.buku') }}" method="GET" class="flex-grow-1 m-0">
+        @if(!empty($jenis))<input type="hidden" name="jenis" value="{{ $jenis }}">@endif
         <div class="row g-2">
           <div class="col-12 col-md">
             <div class="input-group">
@@ -188,7 +209,7 @@
               <i class="fa fa-fw fa-file-import me-2"></i>Import data buku
             </button>
             @endcan
-            <a class="dropdown-item" href="{{ route($prefix . '.buku.export', request()->only('q', 'kategori')) }}">
+            <a class="dropdown-item" href="{{ route($prefix . '.buku.export', request()->only('q', 'kategori', 'jenis')) }}">
               <i class="fa fa-fw fa-file-export me-2"></i>Export data buku (.xlsx)
             </a>
             <div class="dropdown-divider"></div>
@@ -277,10 +298,18 @@
                           <td class="fw-semibold fs-sm text-center stack-hide" data-label="No">{{ $buku->firstItem() + $loop->index }}</td>
                           <td class="fw-semibold fs-sm" data-label="No Barcode">{{ $list_buku->no_barcode }}</td>
                           <td class="stack-title">
-<div class="fw-semibold fs-sm">{{ $list_buku->judul }}</div>
+<div class="fw-semibold fs-sm">
+  {{ $list_buku->judul }}
+  @if(($list_buku->collection_type ?? 'bacaan') === 'paket')
+    <span class="badge bg-warning-light text-warning ms-1">Paket{{ $list_buku->kelas_sasaran ? ' ' . $list_buku->kelas_sasaran : '' }}</span>
+  @else
+    <span class="badge bg-primary-light text-primary ms-1">Bacaan</span>
+  @endif
+</div>
                             <div class="text-muted fs-xs">
                               {{ $list_buku->pengarang ?: '-' }}@if($list_buku->penerbit) &middot; {{ $list_buku->penerbit }}@endif
                               @if($list_buku->tahun_terbit) ({{ $list_buku->tahun_terbit }})@endif
+                              @if($list_buku->mapel) &middot; Mapel: {{ $list_buku->mapel }}@endif
                             </div>
                           </td>
                           <td data-label="Kategori &amp; Rak">
@@ -576,6 +605,21 @@
                         </select>
                       </div>
                       <div class="mb-4">
+                        <label class="form-label">Jenis Koleksi</label>
+                        <select name="collection_type" class="form-select">
+                          <option value="bacaan" {{ ($list_buku->collection_type ?? 'bacaan') === 'bacaan' ? 'selected' : '' }}>Buku Bacaan</option>
+                          <option value="paket" {{ ($list_buku->collection_type ?? 'bacaan') === 'paket' ? 'selected' : '' }}>Buku Paket (Teks/BOS)</option>
+                        </select>
+                      </div>
+                      <div class="mb-4">
+                        <label class="form-label">Mata Pelajaran (untuk Buku Paket)</label>
+                        <input type="text" class="form-control" name="mapel" value="{{ $list_buku->mapel }}" placeholder="Mis. Matematika">
+                      </div>
+                      <div class="mb-4">
+                        <label class="form-label">Kelas Sasaran (untuk Buku Paket)</label>
+                        <input type="text" class="form-control" name="kelas_sasaran" value="{{ $list_buku->kelas_sasaran }}" placeholder="Mis. X / XI / XII">
+                      </div>
+                      <div class="mb-4">
                         <label class="col-sm-4 col-form-label">Stok</label>
                         <input type="number" class="form-control" value="{{ $list_buku->stok }}" readonly disabled>
                         <small class="form-text text-muted">
@@ -708,6 +752,21 @@
                     <div class="col-md-6">
                       <label class="form-label fw-semibold">Penerbit</label>
                       <input type="text" class="form-control" name="penerbit" value="{{ old('penerbit') }}" placeholder="Penerbit">
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label fw-semibold">Jenis Koleksi</label>
+                      <select name="collection_type" class="form-select">
+                        <option value="bacaan" {{ old('collection_type', $jenis ?? 'bacaan') === 'bacaan' ? 'selected' : '' }}>Buku Bacaan</option>
+                        <option value="paket" {{ old('collection_type', $jenis ?? '') === 'paket' ? 'selected' : '' }}>Buku Paket (Teks/BOS)</option>
+                      </select>
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label fw-semibold">Mata Pelajaran (Paket)</label>
+                      <input type="text" class="form-control" name="mapel" value="{{ old('mapel') }}" placeholder="Mis. Matematika">
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label fw-semibold">Kelas Sasaran (Paket)</label>
+                      <input type="text" class="form-control" name="kelas_sasaran" value="{{ old('kelas_sasaran') }}" placeholder="Mis. X / XI / XII">
                     </div>
                     <div class="col-md-4">
                       <label class="form-label fw-semibold">Kategori</label>

@@ -1,4 +1,4 @@
-﻿@extends('layouts.app')
+@extends('layouts.app')
 @section('content')
 <div id="page-container" class="sidebar-o sidebar-dark enable-page-overlay side-scroll page-header-fixed main-content-narrow side-trans-enabled">
     @include('layouts.sidebar')
@@ -147,7 +147,21 @@
                       </div>
                       <div class="mb-3">
                         <label class="form-label">Password Baru <span class="text-muted">(opsional)</span></label>
-                        <input type="password" class="form-control" name="password" placeholder="Kosongkan jika tidak ingin mengubah password">
+                        <div class="input-group">
+                          <input type="password" class="form-control" name="password" placeholder="Kosongkan jika tidak ingin mengubah password">
+                          <button type="button" class="btn btn-alt-secondary toggle-password" aria-label="Tampilkan/Sembunyikan Password">
+                            <i class="fa fa-eye"></i>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="mb-3">
+                        <label class="form-label">Konfirmasi Password Baru</label>
+                        <div class="input-group">
+                          <input type="password" class="form-control" name="password_confirmation" placeholder="Ulangi password baru jika diubah">
+                          <button type="button" class="btn btn-alt-secondary toggle-password" aria-label="Tampilkan/Sembunyikan Password">
+                            <i class="fa fa-eye"></i>
+                          </button>
+                        </div>
                       </div>
                       <div class="mb-3">
                         <label class="form-label">Status</label>
@@ -205,7 +219,21 @@
                     </div>
                     <div class="mb-3">
                       <label class="form-label">Password <span class="text-danger">*</span></label>
-                      <input type="password" class="form-control" id="password_tambah" name="password" placeholder="Minimal 6 karakter" required>
+                      <div class="input-group">
+                        <input type="password" class="form-control" id="password_tambah" name="password" placeholder="Minimal 6 karakter" required>
+                        <button type="button" class="btn btn-alt-secondary toggle-password" aria-label="Tampilkan/Sembunyikan Password">
+                          <i class="fa fa-eye"></i>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="mb-3">
+                      <label class="form-label">Konfirmasi Password <span class="text-danger">*</span></label>
+                      <div class="input-group">
+                        <input type="password" class="form-control" id="password_confirmation_tambah" name="password_confirmation" placeholder="Ulangi password" required>
+                        <button type="button" class="btn btn-alt-secondary toggle-password" aria-label="Tampilkan/Sembunyikan Password">
+                          <i class="fa fa-eye"></i>
+                        </button>
+                      </div>
                     </div>
                     <div class="mb-3">
                       <label class="form-label">Status <span class="text-danger">*</span></label>
@@ -232,6 +260,20 @@
 
 @push('scripts')
 <script>
+  document.addEventListener('click', function (e) {
+    const btn = e.target.closest('.toggle-password');
+    if (!btn) return;
+    const input = btn.closest('.input-group')?.querySelector('input');
+    const icon = btn.querySelector('i');
+    if (!input) return;
+    const isPassword = input.type === 'password';
+    input.type = isPassword ? 'text' : 'password';
+    if (icon) {
+      icon.classList.toggle('fa-eye', !isPassword);
+      icon.classList.toggle('fa-eye-slash', isPassword);
+    }
+  });
+
   function confirmationHapusData(url) {
     Swal.fire({
       title: 'Apakah Anda Yakin?',

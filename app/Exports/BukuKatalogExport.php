@@ -2,6 +2,7 @@
 
 namespace App\Exports;
 
+use App\Enums\CollectionType;
 use App\Models\Buku;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\ShouldAutoSize;
@@ -12,15 +13,16 @@ use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 /** Katalog buku ke Excel. Mengikuti filter pencarian & kategori yang sedang aktif di halaman. */
 class BukuKatalogExport implements FromCollection, WithHeadings, WithColumnFormatting, ShouldAutoSize
 {
-    public function __construct(private ?string $q = null, private ?string $kategori = null)
+    public function __construct(private ?string $q = null, private ?string $kategori = null, private ?string $jenis = null)
     {
     }
 
     public function headings(): array
     {
         return [
-            'No', 'Kode Buku', 'No Barcode', 'ISBN', 'Judul', 'Pengarang', 'Penerbit', 'Tahun Terbit',
-            'Kategori', 'Lokasi Rak', 'Stok', 'Status', 'Harga Beli Terakhir', 'Sumber Dana Terakhir',
+            'No', 'Kode Buku', 'No Barcode', 'ISBN', 'Judul', 'Jenis Koleksi', 'Mapel', 'Kelas Sasaran',
+            'Pengarang', 'Penerbit', 'Tahun Terbit', 'Kategori', 'Lokasi Rak', 'Stok', 'Status',
+            'Harga Beli Terakhir', 'Sumber Dana Terakhir',
         ];
     }
 
@@ -29,6 +31,7 @@ class BukuKatalogExport implements FromCollection, WithHeadings, WithColumnForma
         return Buku::with('kategori')
             ->denganPengadaanTerakhir()
             ->filterKatalog($this->q, $this->kategori)
+            ->when(in_array($this->jenis, CollectionType::values(), true), fn ($q) => $q->where('buku.collection_type', $this->jenis))
             ->orderBy('buku.id')
             ->get()
             ->values()
@@ -38,6 +41,9 @@ class BukuKatalogExport implements FromCollection, WithHeadings, WithColumnForma
                 $b->no_barcode,
                 $b->isbn,
                 $b->judul,
+                CollectionType::label($b->collection_type),
+                $b->mapel,
+                $b->kelas_sasaran,
                 $b->pengarang,
                 $b->penerbit,
                 $b->tahun_terbit,

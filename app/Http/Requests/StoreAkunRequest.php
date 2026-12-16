@@ -17,7 +17,7 @@ class StoreAkunRequest extends FormRequest
         return [
             'name'     => ['required', 'string', 'max:150'],
             'email'    => ['required', 'email', 'max:150', 'unique:users,email'],
-            'password' => ['required', 'string', 'min:6'],
+            'password' => ['required', 'string', 'min:6', 'confirmed'],
             'status'   => ['required', Rule::in(['active', 'inactive'])],
             'role'     => ['required', 'integer', 'exists:roles,id'],
         ];

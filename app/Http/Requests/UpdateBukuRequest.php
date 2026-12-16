@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Enums\CollectionType;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -23,8 +24,11 @@ class UpdateBukuRequest extends FormRequest
             'pengarang'    => ['required', 'string', 'max:255'],
             'penerbit'     => ['nullable', 'string', 'max:255'],
             'tahun_terbit' => ['nullable', 'digits:4'],
-            'lokasi_rak'   => ['nullable', 'string', 'max:100'],
-            'kategori_id'  => ['nullable', 'exists:kategori_buku,id'],
+            'lokasi_rak'      => ['nullable', 'string', 'max:100'],
+            'kategori_id'     => ['nullable', 'exists:kategori_buku,id'],
+            'collection_type' => ['nullable', Rule::in(CollectionType::values())],
+            'mapel'           => ['nullable', 'string', 'max:100'],
+            'kelas_sasaran'   => ['nullable', 'string', 'max:30'],
         ];
     }
 }

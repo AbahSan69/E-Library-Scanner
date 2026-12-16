@@ -20,7 +20,7 @@ class UpdateAkunRequest extends FormRequest
             'id'       => ['required', 'integer', 'exists:users,id'],
             'name'     => ['required', 'string', 'max:150'],
             'email'    => ['required', 'email', 'max:150', Rule::unique('users', 'email')->ignore($id)],
-            'password' => ['nullable', 'string', 'min:6'],
+            'password' => ['nullable', 'string', 'min:6', 'confirmed'],
             'status'   => ['nullable', Rule::in(['active', 'inactive'])],
             'role'     => ['nullable', 'integer', 'exists:roles,id'],
         ];

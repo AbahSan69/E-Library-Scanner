@@ -31,9 +31,13 @@ class BukuTamuController extends Controller
             'metode'    => ['nullable', Rule::in(BukuTamu::METODE)],
         ]);
 
-        $siswa = Siswa::where('nisn', trim($data['nis']))->first();
+        $siswa = Siswa::findByIdentity(trim($data['nis']));
         if (!$siswa) {
-            return response()->json(['ok' => false, 'message' => 'NIS tidak ditemukan di database siswa.'], 404);
+            return response()->json(['ok' => false, 'message' => 'Kartu / NIS / NISN tidak ditemukan di database siswa.'], 404);
+        }
+
+        if (!$siswa->bolehMeminjam()) {
+            return response()->json(['ok' => false, 'message' => 'Akses ditolak: status anggota tidak aktif / telah lulus.'], 422);
         }
 
         // Masih tercatat di dalam hari ini? -> scan kedua dianggap check-out
@@ -107,7 +111,7 @@ class BukuTamuController extends Controller
     public function store(Request $request)
     {
         $data = $this->validated($request);
-        $data['siswa_id'] = Siswa::where('nisn', $data['nisn'])->value('id');
+        $data['siswa_id'] = optional(Siswa::findByIdentity($data['nisn']))->id;
         $data['metode']   = BukuTamu::METODE_MANUAL;
         unset($data['nisn']);
 
@@ -119,7 +123,7 @@ class BukuTamuController extends Controller
     public function update(Request $request, BukuTamu $bukuTamu)
     {
         $data = $this->validated($request);
-        $data['siswa_id'] = Siswa::where('nisn', $data['nisn'])->value('id');
+        $data['siswa_id'] = optional(Siswa::findByIdentity($data['nisn']))->id;
         unset($data['nisn']);
 
         $bukuTamu->update($data);

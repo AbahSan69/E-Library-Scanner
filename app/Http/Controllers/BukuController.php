@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\CollectionType;
 use App\Enums\PermissionKey;
 use App\Http\Requests\UpdateBukuRequest;
 use App\Models\Buku;
@@ -29,7 +30,9 @@ class BukuController extends Controller
 {
     public function index(Request $request)
     {
-        $query = Buku::filterKatalog($request->q, $request->kategori);
+        $jenis = trim((string) $request->query('jenis', ''));
+        $query = Buku::filterKatalog($request->q, $request->kategori)
+            ->when(in_array($jenis, CollectionType::values(), true), fn ($q) => $q->where('buku.collection_type', $jenis));
 
         $total_buku = (clone $query)->count();
 
@@ -39,7 +42,7 @@ class BukuController extends Controller
             ->paginate(25);
 
         // agar parameter pencarian ikut di pagination
-        $buku->appends($request->only('q', 'kategori'));
+        $buku->appends($request->only('q', 'kategori', 'jenis'));
 
         // tab faktur: halaman sendiri (faktur_page) supaya tidak bentrok dengan katalog
         $faktur = FakturPembelian::withCount('details')
@@ -51,8 +54,11 @@ class BukuController extends Controller
 
         return view('buku.buku', [
             'buku'                 => $buku,
+            'jenis'                => $jenis,
             'total_buku'           => $total_buku,
             'total_eksemplar'      => Buku::sum('stok'),
+            'total_bacaan'         => Buku::bacaan()->sum('stok'),
+            'total_paket'          => Buku::paket()->sum('stok'),
             'kategori_list'        => KategoriBuku::orderBy('nama')->get(),
             'kode_buku_berikutnya' => Buku::kodeBerikutnya(),
             'faktur'               => $faktur,
@@ -72,6 +78,9 @@ class BukuController extends Controller
             'tahun_terbit'      => 'nullable|digits:4',
             'lokasi_rak'        => 'required|string',
             'kategori_id'       => 'nullable|exists:kategori_buku,id',
+            'collection_type'   => ['nullable', Rule::in(CollectionType::values())],
+            'mapel'             => 'nullable|string|max:100',
+            'kelas_sasaran'     => 'nullable|string|max:30',
             'stok'              => 'required|integer|min:1',
             // data pengadaan: wajib lengkap kalau no_faktur diisi
             'no_faktur'         => 'nullable|string|max:100',
@@ -84,9 +93,11 @@ class BukuController extends Controller
             return back()->withErrors($validator)->withInput();
         }
 
-        // 🔎 Cek kombinasi judul + pengarang unik
+        // 🔎 Cek kombinasi judul + pengarang + jenis koleksi unik
+        $collectionType = $request->input('collection_type') ?: CollectionType::BACAAN;
         $exists = Buku::where('judul', $request->judul)
             ->where('pengarang', $request->pengarang)
+            ->where('collection_type', $collectionType)
             ->exists();
 
         if ($exists) {
@@ -122,13 +133,16 @@ class BukuController extends Controller
             $buku = Buku::findOrFail($validated['id']);
 
             $buku->update([
-                'isbn'         => $validated['isbn'] ?? null,
-                'judul'        => $validated['judul'],
-                'pengarang'    => $validated['pengarang'],
-                'penerbit'     => $validated['penerbit'] ?? null,
-                'tahun_terbit' => $validated['tahun_terbit'] ?? null,
-                'lokasi_rak'   => $validated['lokasi_rak'] ?? null,
-                'kategori_id'  => $validated['kategori_id'] ?? null,
+                'isbn'            => $validated['isbn'] ?? null,
+                'judul'           => $validated['judul'],
+                'pengarang'       => $validated['pengarang'],
+                'penerbit'        => $validated['penerbit'] ?? null,
+                'tahun_terbit'    => $validated['tahun_terbit'] ?? null,
+                'lokasi_rak'      => $validated['lokasi_rak'] ?? null,
+                'kategori_id'     => $validated['kategori_id'] ?? null,
+                'collection_type' => $validated['collection_type'] ?? $buku->collection_type,
+                'mapel'           => $validated['mapel'] ?? null,
+                'kelas_sasaran'   => $validated['kelas_sasaran'] ?? null,
                 // stok & status sengaja tidak diubah langsung di sini: dikelola oleh StockLedgerService
             ]);
 
@@ -254,7 +268,7 @@ class BukuController extends Controller
     public function export_excel(Request $request)
     {
         return Excel::download(
-            new BukuKatalogExport($request->q, $request->kategori),
+            new BukuKatalogExport($request->q, $request->kategori, $request->jenis),
             'katalog_buku_' . now()->format('Ymd_His') . '.xlsx'
         );
     }

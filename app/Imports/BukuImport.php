@@ -32,17 +32,22 @@ class BukuImport implements ToModel, WithHeadingRow, WithValidation,  WithCalcul
         }
 
         $stokAwal = max(0, (int) ($row['stok'] ?? 1));
+        $rawJenis = strtolower(trim((string) ($row['collection_type'] ?? $row['jenis'] ?? 'bacaan')));
+        $collectionType = $rawJenis === 'paket' ? \App\Enums\CollectionType::PAKET : \App\Enums\CollectionType::BACAAN;
 
         $buku = Buku::create([
-            'isbn'          => $row['isbn'] ?? null,
-            'judul'         => $row['judul'],
-            'pengarang'     => $row['pengarang'] ?? '-',
-            'penerbit'      => $row['penerbit'] ?? null,
-            'tahun_terbit'  => $row['tahun_terbit'] ?? null,
-            'lokasi_rak'    => $row['lokasi_rak'] ?? null,
-            'stok'          => 0,
-            'stok_tercatat' => 0,
-            'status'        => 'Tersedia',
+            'isbn'            => $row['isbn'] ?? null,
+            'judul'           => $row['judul'],
+            'pengarang'       => $row['pengarang'] ?? '-',
+            'penerbit'        => $row['penerbit'] ?? null,
+            'tahun_terbit'    => $row['tahun_terbit'] ?? null,
+            'lokasi_rak'      => $row['lokasi_rak'] ?? null,
+            'collection_type' => $collectionType,
+            'mapel'           => $row['mapel'] ?? null,
+            'kelas_sasaran'   => $row['kelas_sasaran'] ?? null,
+            'stok'            => 0,
+            'stok_tercatat'   => 0,
+            'status'          => 'Tersedia',
         ]);
 
         if ($stokAwal > 0) {

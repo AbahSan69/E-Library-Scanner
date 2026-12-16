@@ -1,15 +1,21 @@
 <?php
 
-namespace App\Services; // simpan sebagai app/Services/PengadaanBukuService.php
+namespace App\Services;
 
+use App\Enums\CollectionType;
+use App\Models\BookCopy;
 use App\Models\Buku;
 use App\Models\FakturPembelian;
 use Illuminate\Support\Facades\DB;
 
 class PengadaanBukuService
 {
+    public function __construct(protected StockLedgerService $ledger)
+    {
+    }
+
     /**
-     * Modal "Catat Pengadaan": 1 faktur, banyak item.
+     * Modal "Catat Pengadaan": 1 faktur, banyak item (bisa campuran bacaan & paket).
      * $items = [['buku' => Buku, 'qty' => int, 'harga' => int], ...]
      */
     public function simpanFaktur(array $header, array $items): FakturPembelian
@@ -36,31 +42,38 @@ class PengadaanBukuService
 
     /**
      * Modal "Tambah Judul Baru".
-     * - no_faktur diisi  -> faktur dibuat/dipakai, stok masuk lewat faktur
-     * - no_faktur kosong -> stok langsung diisi (buku lama / hibah tanpa faktur)
-     * Judul + pengarang yang sudah ada akan ditolak oleh hook saving() di model Buku.
+     * - no_faktur diisi  -> faktur dibuat/dipakai, stok masuk lewat faktur & StockLedgerService
+     * - no_faktur kosong -> stok dicatat sebagai saldo awal lewat StockLedgerService
      */
     public function tambahJudulBaru(array $data): Buku
     {
         return DB::transaction(function () use ($data) {
             $pakaiFaktur = !empty($data['no_faktur']);
+            $collectionType = !empty($data['collection_type']) && in_array($data['collection_type'], CollectionType::values(), true)
+                ? $data['collection_type']
+                : CollectionType::BACAAN;
 
             $buku = Buku::create([
-                'no_barcode'    => 'temp', // ditimpa EAN-13 oleh hook created() di model Buku
-                'kode_buku'    => $data['kode_buku'] ?: Buku::kodeBerikutnya(),
-                'isbn'         => $data['isbn'] ?? null,
-                'judul'        => $data['judul'],
-                'pengarang'    => $data['pengarang'] ?? null,
-                'penerbit'     => $data['penerbit'] ?? null,
-                'tahun_terbit' => $data['tahun_terbit'] ?? null,
-                'lokasi_rak'   => $data['lokasi_rak'],
-                'kategori_id'  => $data['kategori_id'] ?: null,
-                'stok'         => 0, // diisi di bawah (lewat faktur atau langsung)
-                'status'       => 'Tersedia',
+                'no_barcode'      => 'temp', // ditimpa EAN-13 oleh hook created() di model Buku
+                'kode_buku'       => !empty($data['kode_buku']) ? $data['kode_buku'] : Buku::kodeBerikutnya(),
+                'isbn'            => $data['isbn'] ?? null,
+                'judul'           => $data['judul'],
+                'pengarang'       => $data['pengarang'] ?? null,
+                'penerbit'        => $data['penerbit'] ?? null,
+                'tahun_terbit'    => $data['tahun_terbit'] ?? null,
+                'lokasi_rak'      => $data['lokasi_rak'],
+                'kategori_id'     => !empty($data['kategori_id']) ? $data['kategori_id'] : null,
+                'collection_type' => $collectionType,
+                'mapel'           => $data['mapel'] ?? null,
+                'kelas_sasaran'   => $data['kelas_sasaran'] ?? null,
+                'stok'            => 0,
+                'stok_tercatat'   => 0,
+                'status'          => 'Tersedia',
             ]);
 
-            if ($pakaiFaktur) {
-                // Kalau no_faktur sudah ada, item ditambahkan ke faktur itu
+            $qty = max(0, (int) ($data['stok'] ?? 0));
+
+            if ($pakaiFaktur && $qty > 0) {
                 $faktur = FakturPembelian::firstOrCreate(
                     ['no_faktur' => $data['no_faktur']],
                     [
@@ -70,40 +83,66 @@ class PengadaanBukuService
                     ]
                 );
 
-                $this->tambahItem($faktur, $buku, (int) $data['stok'], (int) $data['harga']);
+                $this->tambahItem($faktur, $buku, $qty, (int) ($data['harga'] ?? 0));
                 $this->hitungTotal($faktur);
-            } else {
-                Buku::whereKey($buku->id)->update(['stok' => (int) $data['stok']]);
+            } elseif ($qty > 0) {
+                $this->ledger->recordInitialStock(
+                    $buku,
+                    $qty,
+                    auth()->id(),
+                    'Saldo awal judul baru',
+                    "init:title:{$buku->id}"
+                );
             }
 
             return $buku->refresh();
         });
     }
 
-    /** Hapus faktur + kembalikan stok (tidak sampai minus). */
+    /** Hapus faktur + kembalikan stok lewat StockLedgerService (atau fallback aman untuk data lama). */
     public function hapusFaktur(FakturPembelian $faktur): void
     {
         DB::transaction(function () use ($faktur) {
+            $faktur->loadMissing('details.buku');
+
             foreach ($faktur->details as $d) {
-                Buku::whereKey($d->buku_id)->update([
-                    'stok' => DB::raw('GREATEST(stok - ' . (int) $d->qty . ', 0)'),
-                ]);
+                if ($d->buku && BookCopy::where('source_invoice_line_id', $d->id)->exists()) {
+                    $this->ledger->reverseProcurementLine(
+                        $d->buku,
+                        (int) $faktur->id,
+                        (int) $d->id,
+                        "Pembatalan faktur {$faktur->no_faktur}",
+                        auth()->id()
+                    );
+                } else {
+                    Buku::whereKey($d->buku_id)->update([
+                        'stok'          => DB::raw('GREATEST(stok - ' . (int) $d->qty . ', 0)'),
+                        'stok_tercatat' => DB::raw('GREATEST(stok_tercatat - ' . (int) $d->qty . ', 0)'),
+                    ]);
+                }
             }
-            $faktur->delete(); // detail ikut terhapus (cascade)
+
+            $faktur->delete();
         });
     }
 
     private function tambahItem(FakturPembelian $faktur, Buku $buku, int $qty, int $harga): void
     {
-        $faktur->details()->create([
+        $detail = $faktur->details()->create([
             'buku_id'  => $buku->id,
             'qty'      => $qty,
             'harga'    => $harga,
             'subtotal' => $qty * $harga,
         ]);
 
-        // increment() = UPDATE langsung, tidak memicu hook saving() (cek duplikat judul)
-        Buku::whereKey($buku->id)->increment('stok', $qty);
+        $this->ledger->receiveProcurementCopies(
+            $buku,
+            $qty,
+            (int) $faktur->id,
+            (int) $detail->id,
+            auth()->id(),
+            $faktur->tanggal ? $faktur->tanggal->toDateString() : now()->toDateString()
+        );
     }
 
     private function hitungTotal(FakturPembelian $faktur): void

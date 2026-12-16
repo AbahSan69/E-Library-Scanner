@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\CollectionType;
 use App\Enums\CopyStatus;
 use App\Models\BookCopy;
 use App\Models\Buku;
@@ -88,6 +89,12 @@ class SirkulasiService
                         ->orderBy('copy_number')
                         ->limit($qty)
                         ->get();
+                }
+
+                if ($buku->collection_type === CollectionType::PAKET) {
+                    throw new DomainException(
+                        "Buku '{$buku->judul}' adalah Buku Paket. Gunakan menu Sirkulasi Buku Paket."
+                    );
                 }
 
                 if ($copiesToBorrow->count() < $qty) {

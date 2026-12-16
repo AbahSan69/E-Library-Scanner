@@ -18,6 +18,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\GlobalDashboardController;
 use App\Http\Controllers\FakturPembelianController;
 use App\Http\Controllers\SirkulasiController;
+use App\Http\Controllers\SirkulasiPaketController;
 use App\Http\Controllers\KartuKelasController;
 use App\Http\Controllers\ClearanceController;
 use App\Http\Controllers\BukuTamuController;
@@ -72,6 +73,13 @@ Route::middleware(['auth'])->group(function () {
         
         //Sirkulasi
         Route::get('/sirkulasi', [SirkulasiController::class, 'index'])->name('sirkulasi');
+
+        Route::middleware('permission:sirkulasi_paket.kelola')->prefix('sirkulasi-paket')->name('sirkulasi_paket.')->group(function () {
+            Route::get('/', [SirkulasiPaketController::class, 'index'])->name('index');
+            Route::post('/pinjam', [SirkulasiPaketController::class, 'pinjam'])->name('pinjam');
+            Route::post('/kembali', [SirkulasiPaketController::class, 'kembali'])->name('kembali');
+            Route::get('/siswa/{siswa}', [SirkulasiPaketController::class, 'pinjamanSiswa'])->name('siswa');
+        });
         Route::get('/peminjaman', [SirkulasiController::class, 'index'])->name('peminjaman');
         Route::get('/coba', [SirkulasiController::class, 'index'])->name('coba')->defaults('tab', 'pinjam');
         Route::get('/pengembalian', [SirkulasiController::class, 'index'])->name('pengembalian')->defaults('tab', 'kembali'); // nama route pengembalian lu mungkin beda
@@ -244,6 +252,13 @@ Route::middleware(['auth'])->group(function () {
         });
         
         //Sirkulasi & Denda (terpadu dengan SirkulasiService & StockLedgerService)
+        Route::middleware('permission:sirkulasi_paket.kelola')->prefix('sirkulasi-paket')->name('sirkulasi_paket.')->group(function () {
+            Route::get('/', [SirkulasiPaketController::class, 'index'])->name('index');
+            Route::post('/pinjam', [SirkulasiPaketController::class, 'pinjam'])->name('pinjam');
+            Route::post('/kembali', [SirkulasiPaketController::class, 'kembali'])->name('kembali');
+            Route::get('/siswa/{siswa}', [SirkulasiPaketController::class, 'pinjamanSiswa'])->name('siswa');
+        });
+
         Route::middleware('permission:sirkulasi_bacaan.kelola|sirkulasi_paket.kelola')->group(function () {
             Route::get('/peminjaman', [PeminjamanController::class, 'index'])->name('peminjaman');
             Route::post('/simpan_peminjaman', [PeminjamanController::class, 'simpan_peminjaman'])->name('simpan_peminjaman');

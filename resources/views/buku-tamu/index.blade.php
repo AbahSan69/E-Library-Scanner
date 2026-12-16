@@ -40,10 +40,10 @@
                 @endforeach
               </div>
 
-              <label class="fs-sm text-muted mb-2" for="nis">2. Scan kartu atau ketik NIS</label>
+              <label class="fs-sm text-muted mb-2" for="nis">2. Scan kartu atau ketik NIS / NISN / Barcode</label>
               <form id="form" class="mx-auto mb-3" style="max-width:440px" autocomplete="off">
                 <div class="input-group input-group-lg">
-                  <input id="nis" type="text" class="form-control" inputmode="numeric" autofocus placeholder="Contoh: 8001">
+                  <input id="nis" type="text" class="form-control" autofocus placeholder="Scan kartu atau ketik NISN...">
                   <button id="btn" type="submit" class="btn btn-primary px-4" disabled>Kirim</button>
                 </div>
               </form>
@@ -144,6 +144,11 @@
         },
         body: JSON.stringify({ nis: v, keperluan }),
       });
+      if (res.status === 419) {
+        tampil('warning', 'Sesi halaman kadaluarsa', 'Memuat ulang halaman untuk menyegarkan token keamanan...');
+        setTimeout(() => window.location.reload(), 1200);
+        return;
+      }
       const d = await res.json();
       if (d.ok) {
         const masuk = d.tipe === 'masuk';

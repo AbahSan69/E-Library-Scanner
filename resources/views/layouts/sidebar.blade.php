@@ -73,7 +73,7 @@
           @if($canSirkulasi)
             @if($roleId === 1)
             <li class="nav-main-item">
-              <a class="nav-main-link {{ request()->routeIs('admin.sirkulasi*', 'admin.peminjaman*', 'admin.pengembalian*', 'admin.denda.index') ? 'active' : '' }}" href="{{ route('admin.sirkulasi') }}">
+              <a class="nav-main-link {{ request()->routeIs('admin.sirkulasi', 'admin.peminjaman*', 'admin.pengembalian*', 'admin.denda.index') ? 'active' : '' }}" href="{{ route('admin.sirkulasi') }}">
                 <i class="nav-main-link-icon fa fa-exchange-alt"></i>
                 <span class="nav-main-link-name">Sirkulasi &amp; Peminjaman</span>
               </a>
@@ -105,6 +105,15 @@
             </li>
             @endif
           @endif
+
+          @can('sirkulasi_paket.kelola')
+          <li class="nav-main-item">
+            <a class="nav-main-link {{ request()->routeIs($prefix . '.sirkulasi_paket*') ? 'active' : '' }}" href="{{ route($prefix . '.sirkulasi_paket.index') }}">
+              <i class="nav-main-link-icon fa fa-layer-group"></i>
+              <span class="nav-main-link-name">Sirkulasi Buku Paket</span>
+            </a>
+          </li>
+          @endcan
         @endif
 
         @if($roleId !== 3 && $canBukuTamu)
