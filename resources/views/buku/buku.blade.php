@@ -158,24 +158,30 @@
               </a>
             </div>
 
-            {{-- Toolbar katalog --}}
+{{-- Toolbar katalog --}}
 <div class="block block-rounded">
   <div class="block-content py-3">
     <div class="d-flex flex-column flex-xl-row align-items-xl-center gap-3">
 
       {{-- Cari & filter --}}
-      <form action="{{ route($prefix . '.buku') }}" method="GET" class="flex-grow-1 m-0">
+      <form action="{{ route($prefix . '.buku') }}" method="GET" class="flex-grow-1 m-0" style="min-width:0">
         @if(!empty($jenis))<input type="hidden" name="jenis" value="{{ $jenis }}">@endif
-        <div class="row g-2">
-          <div class="col-12 col-md">
-            <div class="input-group">
+        <div class="row g-2 flex-column flex-md-row flex-md-nowrap">
+          <div class="col-md" style="min-width:0">
+            <div class="input-group flex-nowrap">
               <span class="input-group-text bg-body"><i class="fa fa-fw fa-search"></i></span>
               <input type="text" class="form-control" name="q" value="{{ request('q') }}" placeholder="Cari judul, barcode, pengarang, ISBN..." aria-label="Cari buku">
+              @if (request()->filled('q') || request()->filled('kategori'))
+                <a href="{{ route($prefix . '.buku', array_filter(['jenis' => $jenis ?? null])) }}"
+                   class="btn btn-alt-secondary" title="Reset pencarian" aria-label="Reset pencarian">
+                  <i class="fa fa-fw fa-times"></i>
+                </a>
+              @endif
               <button class="btn btn-primary" type="submit">Cari</button>
             </div>
           </div>
-          <div class="col col-md-auto">
-            <select name="kategori" class="form-select" onchange="this.form.submit()" aria-label="Filter kategori">
+          <div class="col-md-auto">
+            <select name="kategori" class="form-select" style="min-width:210px" onchange="this.form.submit()" aria-label="Filter kategori">
               <option value="">Semua Kategori</option>
               <option value="none" {{ request('kategori') === 'none' ? 'selected' : '' }}>Belum dikategorikan</option>
               @foreach (($kategori_list ?? []) as $k)
@@ -183,18 +189,11 @@
               @endforeach
             </select>
           </div>
-          @if (request()->filled('q') || request()->filled('kategori'))
-            <div class="col-auto">
-              <a href="{{ route($prefix . '.buku') }}" class="btn btn-alt-secondary" title="Reset pencarian">
-                <i class="fa fa-fw fa-times"></i> Reset
-              </a>
-            </div>
-          @endif
         </div>
       </form>
 
       {{-- Aksi --}}
-      <div class="d-flex flex-wrap gap-2 toolbar-actions">
+      <div class="d-flex flex-wrap gap-2 toolbar-actions flex-shrink-0">
         <button type="button" class="btn btn-alt-secondary text-nowrap" data-bs-toggle="modal" data-bs-target="#modal-scan">
           <i class="fa fa-fw fa-barcode me-1"></i>Scan
         </button>
