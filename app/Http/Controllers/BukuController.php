@@ -58,8 +58,18 @@ class BukuController extends Controller
         $buku->appends($request->only('q', 'kategori', 'jenis', 'kondisi'));
 
         // tab faktur: halaman sendiri (faktur_page) supaya tidak bentrok dengan katalog
+        $fakturQ = trim((string) $request->query('faktur_q', ''));
         $faktur = FakturPembelian::withCount('details')
             ->with('details.buku')
+            ->when($fakturQ !== '', function ($q) use ($fakturQ) {
+                $q->where(function ($w) use ($fakturQ) {
+                    $w->where('no_faktur', 'like', "%{$fakturQ}%")
+                      ->orWhere('supplier', 'like', "%{$fakturQ}%")
+                      ->orWhere('sumber_dana', 'like', "%{$fakturQ}%")
+                      ->orWhere('catatan', 'like', "%{$fakturQ}%")
+                      ->orWhereHas('details.buku', fn ($b) => $b->where('judul', 'like', "%{$fakturQ}%")->orWhere('no_barcode', 'like', "%{$fakturQ}%"));
+                });
+            })
             ->orderByDesc('tanggal')->orderByDesc('id')
             ->paginate(10, ['*'], 'faktur_page')
             ->withQueryString()

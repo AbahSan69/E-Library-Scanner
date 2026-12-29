@@ -451,6 +451,24 @@
             <div class="block block-rounded">
               <div class="block-header block-header-default">
                 <h3 class="block-title">List Faktur (Total : {{ $total_faktur ?? 0 }})</h3>
+                <div class="block-options">
+                  <form action="{{ route($prefix . '.buku') }}#faktur" method="GET" class="d-flex align-items-center gap-1 m-0">
+                    @if(request()->filled('q'))<input type="hidden" name="q" value="{{ request('q') }}">@endif
+                    @if(request()->filled('kategori'))<input type="hidden" name="kategori" value="{{ request('kategori') }}">@endif
+                    @if(request()->filled('jenis'))<input type="hidden" name="jenis" value="{{ request('jenis') }}">@endif
+                    @if(request()->filled('kondisi'))<input type="hidden" name="kondisi" value="{{ request('kondisi') }}">@endif
+                    <div class="input-group input-group-sm" style="min-width: 260px;">
+                      <span class="input-group-text bg-body"><i class="fa fa-fw fa-search"></i></span>
+                      <input type="text" name="faktur_q" value="{{ request('faktur_q') }}" class="form-control" placeholder="Cari faktur, judul buku, supplier...">
+                      @if(request()->filled('faktur_q'))
+                        <a href="{{ route($prefix . '.buku', request()->only('q', 'kategori', 'jenis', 'kondisi')) }}#faktur" class="btn btn-alt-secondary" title="Reset pencarian faktur">
+                          <i class="fa fa-fw fa-times"></i>
+                        </a>
+                      @endif
+                      <button type="submit" class="btn btn-primary">Cari</button>
+                    </div>
+                  </form>
+                </div>
               </div>
               <div class="block-content p-0">
                 <div class="table-responsive">
@@ -460,11 +478,11 @@
                         <th class="text-center" style="width: 70px;">No</th>
                         <th style="width: 180px;">No Faktur</th>
                         <th style="width: 140px;">Tanggal</th>
-                        <th>Supplier</th>
+                        <th>Daftar Buku</th>
                         <th style="width: 140px;">Sumber Dana</th>
                         <th class="text-center" style="width: 110px;">Jml Item</th>
                         <th class="text-end" style="width: 170px;">Total</th>
-                        <th class="text-center" style="width: 130px;">Aksi</th>
+                        <th class="text-center" style="width: 140px;">Aksi</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -473,7 +491,24 @@
                           <td class="fw-semibold fs-sm text-center stack-hide" data-label="No">{{ $faktur->firstItem() + $loop->index }}</td>
                           <td class="fw-semibold fs-sm stack-title">{{ $f->no_faktur }}</td>
                           <td class="fs-sm" data-label="Tanggal">{{ $f->tanggal->format('d M Y') }}</td>
-                          <td class="fs-sm" data-label="Supplier">{{ $f->supplier ?: '-' }}</td>
+                          <td class="fs-sm" data-label="Daftar Buku">
+                            <div class="stack-value">
+                              @forelse ($f->details->take(2) as $d)
+                                <div class="text-truncate" style="max-width: 280px;">
+                                  &bull; {{ optional($d->buku)->judul ?: '(buku dihapus)' }}
+                                  <span class="text-muted fs-xs">({{ $d->qty }} eks)</span>
+                                </div>
+                              @empty
+                                <span class="text-muted">-</span>
+                              @endforelse
+                              @if ($f->details->count() > 2)
+                                <button type="button" class="btn btn-link btn-sm p-0 fs-xs text-primary"
+                                        data-bs-toggle="modal" data-bs-target="#modal-faktur-detail-{{ $f->id }}">
+                                  +{{ $f->details->count() - 2 }} buku lainnya (Lihat Detail)
+                                </button>
+                              @endif
+                            </div>
+                          </td>
                           <td class="fs-sm" data-label="Sumber Dana">
 <span class="fs-xs fw-semibold d-inline-block py-1 px-2 rounded-pill bg-info-light text-info">{{ $f->sumber_dana }}</span>
                           </td>
@@ -1120,7 +1155,7 @@
 
     // Ingat tab aktif lewat hash (#faktur) supaya tidak reset setelah reload/paginasi
     if (window.bootstrap) {
-      if (location.hash === '#faktur') {
+      if (location.hash === '#faktur' || @json(request()->filled('faktur_q') || request()->filled('faktur_page'))) {
         bootstrap.Tab.getOrCreateInstance(document.getElementById('tab-faktur-btn')).show();
       }
       document.querySelectorAll('.tab-switch [data-bs-toggle="tab"]').forEach(function (btn) {
