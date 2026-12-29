@@ -14,7 +14,7 @@ use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 
 /**
  * Format: 1 baris = 1 item buku. Baris dengan no_faktur sama digabung jadi satu faktur.
- * Kolom: no_faktur, tanggal, supplier, sumber_dana, catatan, kode_buku, qty, harga
+ * Kolom: no_faktur, tanggal, supplier, sumber_dana, catatan, no_barcode, qty, harga
  *
  * All-or-nothing: kalau ada satu error, TIDAK ADA faktur yang disimpan.
  */
@@ -51,7 +51,7 @@ class FakturPembelianImport implements ToCollection, WithHeadingRow
             $tanggal  = $this->tanggal($row['tanggal'] ?? null);
             $supplier = $this->teks($row['supplier'] ?? null);
             $sumber   = $this->sumberDana($row['sumber_dana'] ?? null);
-            $kode     = $this->teks($row['kode_buku'] ?? null);
+            $barcode  = $this->teks($row['no_barcode'] ?? ($row['barcode'] ?? ($row['kode_buku'] ?? null)));
             $qty      = $this->angka($row['qty'] ?? null);
             $harga    = $this->angka($row['harga'] ?? null);
 
@@ -59,7 +59,7 @@ class FakturPembelianImport implements ToCollection, WithHeadingRow
             if (!$tanggal)             $salah[] = 'tanggal tidak valid (pakai YYYY-MM-DD atau DD/MM/YYYY)';
             if ($supplier === '')      $salah[] = 'supplier kosong';
             if (!$sumber)              $salah[] = 'sumber_dana harus salah satu dari: ' . implode(', ', FakturPembelian::SUMBER_DANA);
-            if ($kode === '')          $salah[] = 'kode_buku kosong';
+            if ($barcode === '')       $salah[] = 'no_barcode kosong';
             if ($qty === null || $qty < 1)     $salah[] = 'qty harus bilangan bulat >= 1';
             if ($harga === null || $harga < 0) $salah[] = 'harga harus bilangan bulat >= 0';
 
@@ -88,7 +88,7 @@ class FakturPembelianImport implements ToCollection, WithHeadingRow
                 }
             }
 
-            $grup[$no]['items'][] = ['kode' => $kode, 'qty' => $qty, 'harga' => $harga, 'baris' => $baris];
+            $grup[$no]['items'][] = ['kode' => $barcode, 'qty' => $qty, 'harga' => $harga, 'baris' => $baris];
         }
 
         if (empty($grup) && empty($this->errors)) {
@@ -104,20 +104,19 @@ class FakturPembelianImport implements ToCollection, WithHeadingRow
             }
         }
 
-        // cocokkan kode buku (kode_buku atau no_barcode)
+        // cocokkan barcode buku (no_barcode)
         $kodeList = collect($grup)->pluck('items')->flatten(1)->pluck('kode')->unique()->values();
         $peta = [];
         if ($kodeList->isNotEmpty()) {
-            Buku::whereIn('kode_buku', $kodeList)->orWhereIn('no_barcode', $kodeList)->get()
+            Buku::whereIn('no_barcode', $kodeList)->get()
                 ->each(function ($b) use (&$peta) {
-                    if ($b->kode_buku)  $peta[(string) $b->kode_buku]  = $b;
                     if ($b->no_barcode) $peta[(string) $b->no_barcode] = $b;
                 });
         }
         foreach ($grup as $g) {
             foreach ($g['items'] as $it) {
                 if (!isset($peta[(string) $it['kode']])) {
-                    $this->errors[] = "Baris {$it['baris']}: kode buku '{$it['kode']}' tidak ditemukan di katalog.";
+                    $this->errors[] = "Baris {$it['baris']}: barcode buku '{$it['kode']}' tidak ditemukan di katalog.";
                 }
             }
         }

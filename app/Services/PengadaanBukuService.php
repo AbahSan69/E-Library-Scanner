@@ -49,21 +49,24 @@ class PengadaanBukuService
     {
         return DB::transaction(function () use ($data) {
             $pakaiFaktur = !empty($data['no_faktur']);
-            $collectionType = !empty($data['collection_type']) && in_array($data['collection_type'], CollectionType::values(), true)
-                ? $data['collection_type']
-                : CollectionType::BACAAN;
+            $synced = Buku::resolveCategorySync(
+                !empty($data['kategori_id']) ? (int) $data['kategori_id'] : null,
+                $data['collection_type'] ?? null
+            );
+            $kodeInput = trim((string) ($data['kode_buku'] ?? ''));
 
             $buku = Buku::create([
-                'no_barcode'      => 'temp', // ditimpa EAN-13 oleh hook created() di model Buku
-                'kode_buku'       => !empty($data['kode_buku']) ? $data['kode_buku'] : Buku::kodeBerikutnya(),
+                'no_barcode'      => 'temp', // barcode khusus EAN-13 oleh hook created()
+                'kode_buku'       => $kodeInput !== '' ? $kodeInput : null,
                 'isbn'            => $data['isbn'] ?? null,
                 'judul'           => $data['judul'],
                 'pengarang'       => $data['pengarang'] ?? null,
                 'penerbit'        => $data['penerbit'] ?? null,
                 'tahun_terbit'    => $data['tahun_terbit'] ?? null,
                 'lokasi_rak'      => $data['lokasi_rak'],
-                'kategori_id'     => !empty($data['kategori_id']) ? $data['kategori_id'] : null,
-                'collection_type' => $collectionType,
+                'kategori_id'     => $synced['kategori_id'],
+                'sub_kategori'    => $data['sub_kategori'] ?? null,
+                'collection_type' => $synced['collection_type'],
                 'mapel'           => $data['mapel'] ?? null,
                 'kelas_sasaran'   => $data['kelas_sasaran'] ?? null,
                 'stok'            => 0,

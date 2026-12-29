@@ -3,8 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Enums\CollectionType;
+use App\Enums\CopyStatus;
 use App\Enums\PermissionKey;
+use App\Enums\StockMutationType;
 use App\Http\Requests\UpdateBukuRequest;
+use App\Models\BookCopy;
+use App\Models\BookDamageLog;
 use App\Models\Buku;
 use App\Models\FakturPembelian;
 use App\Models\KategoriBuku;
@@ -30,19 +34,28 @@ class BukuController extends Controller
 {
     public function index(Request $request)
     {
-        $jenis = trim((string) $request->query('jenis', ''));
-        $query = Buku::filterKatalog($request->q, $request->kategori)
+        $jenis   = trim((string) $request->query('jenis', ''));
+        $kondisi = trim((string) $request->query('kondisi', ''));
+        $query = Buku::filterKatalog($request->q, $request->kategori, $kondisi)
             ->when(in_array($jenis, CollectionType::values(), true), fn ($q) => $q->where('buku.collection_type', $jenis));
 
         $total_buku = (clone $query)->count();
 
-        $buku = $query->with('kategori')
+        $buku = $query->with(['kategori', 'damageLogs' => fn ($q) => $q->with('siswa')->latest('id')->limit(5)])
             ->denganPengadaanTerakhir()
+            ->withCount([
+                'copies as tersedia_count'        => fn ($q) => $q->where('status', CopyStatus::TERSEDIA),
+                'copies as dipinjam_count'        => fn ($q) => $q->where('status', CopyStatus::DIPINJAM),
+                'copies as rusak_perbaikan_count' => fn ($q) => $q->where('status', CopyStatus::RUSAK_PERBAIKAN),
+                'copies as rusak_berat_count'     => fn ($q) => $q->where('status', CopyStatus::RUSAK_BERAT),
+                'copies as hilang_count'          => fn ($q) => $q->where('status', CopyStatus::HILANG),
+                'copies as rusak_count'           => fn ($q) => $q->whereIn('status', [CopyStatus::RUSAK_PERBAIKAN, CopyStatus::RUSAK_BERAT]),
+            ])
             ->orderBy('buku.id', 'desc')
             ->paginate(25);
 
         // agar parameter pencarian ikut di pagination
-        $buku->appends($request->only('q', 'kategori', 'jenis'));
+        $buku->appends($request->only('q', 'kategori', 'jenis', 'kondisi'));
 
         // tab faktur: halaman sendiri (faktur_page) supaya tidak bentrok dengan katalog
         $faktur = FakturPembelian::withCount('details')
@@ -52,13 +65,21 @@ class BukuController extends Controller
             ->withQueryString()
             ->fragment('faktur');
 
+        $jumlahKodeKosong = Buku::where(function ($q) {
+            $q->whereNull('kode_buku')->orWhere('kode_buku', '')
+              ->orWhereNull('no_barcode')->orWhere('no_barcode', '');
+        })->count();
+
         return view('buku.buku', [
             'buku'                 => $buku,
             'jenis'                => $jenis,
+            'kondisi'              => $kondisi,
             'total_buku'           => $total_buku,
             'total_eksemplar'      => Buku::sum('stok'),
             'total_bacaan'         => Buku::bacaan()->sum('stok'),
             'total_paket'          => Buku::paket()->sum('stok'),
+            'total_rusak'          => BookCopy::whereIn('status', [CopyStatus::RUSAK_PERBAIKAN, CopyStatus::RUSAK_BERAT])->count(),
+            'jumlah_kode_kosong'   => $jumlahKodeKosong,
             'kategori_list'        => KategoriBuku::orderBy('nama')->get(),
             'kode_buku_berikutnya' => Buku::kodeBerikutnya(),
             'faktur'               => $faktur,
@@ -70,7 +91,7 @@ class BukuController extends Controller
     public function simpan_buku(Request $request, PengadaanBukuService $service)
     {
         $validator = Validator::make($request->all(), [
-            'kode_buku'         => 'nullable|string|max:30|unique:buku,kode_buku',
+            'kode_buku'         => 'nullable|string|max:50|unique:buku,kode_buku|unique:buku,no_barcode',
             'isbn'              => 'nullable|string|unique:buku,isbn',
             'judul'             => 'required|string',
             'pengarang'         => 'required|string',
@@ -78,6 +99,7 @@ class BukuController extends Controller
             'tahun_terbit'      => 'nullable|digits:4',
             'lokasi_rak'        => 'required|string',
             'kategori_id'       => 'nullable|exists:kategori_buku,id',
+            'sub_kategori'      => 'nullable|string|max:100',
             'collection_type'   => ['nullable', Rule::in(CollectionType::values())],
             'mapel'             => 'nullable|string|max:100',
             'kelas_sasaran'     => 'nullable|string|max:30',
@@ -94,7 +116,11 @@ class BukuController extends Controller
         }
 
         // 🔎 Cek kombinasi judul + pengarang + jenis koleksi unik
-        $collectionType = $request->input('collection_type') ?: CollectionType::BACAAN;
+        $synced = Buku::resolveCategorySync(
+            $request->filled('kategori_id') ? (int) $request->input('kategori_id') : null,
+            $request->input('collection_type')
+        );
+        $collectionType = $synced['collection_type'];
         $exists = Buku::where('judul', $request->judul)
             ->where('pengarang', $request->pengarang)
             ->where('collection_type', $collectionType)
@@ -132,19 +158,28 @@ class BukuController extends Controller
         try {
             $buku = Buku::findOrFail($validated['id']);
 
-            $buku->update([
+            $synced = Buku::resolveCategorySync(
+                !empty($validated['kategori_id']) ? (int) $validated['kategori_id'] : null,
+                $validated['collection_type'] ?? null
+            );
+
+            $updateData = [
+                'kode_buku'       => !empty($validated['kode_buku']) ? trim((string) $validated['kode_buku']) : null,
                 'isbn'            => $validated['isbn'] ?? null,
                 'judul'           => $validated['judul'],
                 'pengarang'       => $validated['pengarang'],
                 'penerbit'        => $validated['penerbit'] ?? null,
                 'tahun_terbit'    => $validated['tahun_terbit'] ?? null,
                 'lokasi_rak'      => $validated['lokasi_rak'] ?? null,
-                'kategori_id'     => $validated['kategori_id'] ?? null,
-                'collection_type' => $validated['collection_type'] ?? $buku->collection_type,
+                'kategori_id'     => $synced['kategori_id'],
+                'sub_kategori'    => $validated['sub_kategori'] ?? null,
+                'collection_type' => $synced['collection_type'],
                 'mapel'           => $validated['mapel'] ?? null,
                 'kelas_sasaran'   => $validated['kelas_sasaran'] ?? null,
                 // stok & status sengaja tidak diubah langsung di sini: dikelola oleh StockLedgerService
-            ]);
+            ];
+
+            $buku->update($updateData);
 
             DB::commit();
 
@@ -158,6 +193,135 @@ class BukuController extends Controller
             return redirect()->back()
                          ->with('toast_error', 'Terjadi kesalahan saat menyimpan data: ' . $e->getMessage())
                          ->with('activeTab', 'akun');
+        }
+    }
+
+    /** Aksi massal ubah kategori (sinkron kategori_id & collection_type dua arah). */
+    public function bulkKategori(Request $request)
+    {
+        $data = $request->validate([
+            'kategori_id' => ['required', 'exists:kategori_buku,id'],
+            'selected'    => ['required', 'array', 'min:1'],
+            'selected.*'  => ['integer', 'exists:buku,id'],
+        ]);
+
+        $synced = Buku::resolveCategorySync((int) $data['kategori_id'], null);
+
+        $updated = 0;
+        $skipped = [];
+
+        foreach (Buku::whereIn('id', $data['selected'])->get() as $buku) {
+            $dup = Buku::where('judul', $buku->judul)
+                ->where('pengarang', $buku->pengarang)
+                ->where('collection_type', $synced['collection_type'])
+                ->where('id', '!=', $buku->id)
+                ->exists();
+            if ($dup) {
+                $skipped[] = $buku->judul;
+                continue;
+            }
+            $buku->update([
+                'kategori_id'     => $synced['kategori_id'],
+                'collection_type' => $synced['collection_type'],
+            ]);
+            $updated++;
+        }
+
+        $msg = "{$updated} buku berhasil dipindahkan ke kategori baru.";
+        if ($skipped) {
+            $msg .= ' Dilewati karena duplikat judul+pengarang di kategori tujuan: ' . implode(', ', $skipped);
+        }
+
+        return back()->with($skipped ? 'toast_warning' : 'toast_success', $msg);
+    }
+
+    /** Isi otomatis kode_buku = no_barcode (atau EAN-13 baru) untuk buku lama yang kode-nya masih kosong. */
+    public function generateKodeKosong()
+    {
+        $count = 0;
+        Buku::where(function ($q) {
+            $q->whereNull('kode_buku')->orWhere('kode_buku', '')
+              ->orWhereNull('no_barcode')->orWhere('no_barcode', '');
+        })->chunkById(100, function ($books) use (&$count) {
+            foreach ($books as $b) {
+                $kode = trim((string) ($b->no_barcode ?: $b->kode_buku));
+                if ($kode === '') {
+                    $kode = generateEAN13($b->id);
+                }
+                Buku::whereKey($b->id)->update([
+                    'kode_buku'  => $kode,
+                    'no_barcode' => $kode,
+                ]);
+                $count++;
+            }
+        });
+
+        return back()->with('toast_success', "{$count} buku lama berhasil dilengkapi kode buku / barcode-nya.");
+    }
+
+    /** Catat buku rusak dari halaman Katalog Buku (mengurangi stok tersedia via StockLedgerService). */
+    public function catatRusak(Request $request, StockLedgerService $ledger)
+    {
+        $data = $request->validate([
+            'buku_id'         => ['required', 'exists:buku,id'],
+            'qty'             => ['required', 'integer', 'min:1'],
+            'tanggal'         => ['required', 'date'],
+            'jenis_kerusakan' => ['required', Rule::in([BookDamageLog::RINGAN_PERBAIKAN, BookDamageLog::BERAT_PERMANEN])],
+            'siswa_id'        => ['nullable', 'exists:siswa,id'],
+            'keterangan'      => ['required', 'string', 'max:255'],
+        ]);
+
+        try {
+            DB::transaction(function () use ($data, $ledger) {
+                $buku = Buku::whereKey($data['buku_id'])->lockForUpdate()->firstOrFail();
+                $copies = BookCopy::where('title_id', $buku->id)
+                    ->where('status', CopyStatus::TERSEDIA)
+                    ->lockForUpdate()
+                    ->orderBy('copy_number')
+                    ->limit((int) $data['qty'])
+                    ->get();
+
+                if ($copies->count() < (int) $data['qty']) {
+                    throw new \DomainException("Stok tersedia '{$buku->judul}' hanya {$copies->count()} eksemplar.");
+                }
+
+                foreach ($copies as $copy) {
+                    if ($data['jenis_kerusakan'] === BookDamageLog::BERAT_PERMANEN) {
+                        $ledger->retireCopy(
+                            $copy,
+                            StockMutationType::RUSAK,
+                            $data['keterangan'],
+                            'damage_log',
+                            $buku->id,
+                            auth()->id()
+                        );
+                    } else {
+                        $copy->update(['condition' => 'rusak_ringan']);
+                        $ledger->changeNonLoanStatus(
+                            $copy,
+                            CopyStatus::RUSAK_PERBAIKAN,
+                            auth()->id(),
+                            $data['keterangan']
+                        );
+                    }
+
+                    BookDamageLog::create([
+                        'buku_id'         => $buku->id,
+                        'book_copy_id'    => $copy->id,
+                        'siswa_id'        => $data['siswa_id'] ?? null,
+                        'qty'             => 1,
+                        'tanggal'         => $data['tanggal'],
+                        'jenis_kerusakan' => $data['jenis_kerusakan'],
+                        'sumber'          => 'manual',
+                        'keterangan'      => $data['keterangan'],
+                        'user_id'         => auth()->id(),
+                    ]);
+                }
+            });
+
+            return back()->with('toast_success', "{$data['qty']} eksemplar buku rusak berhasil dicatat dan stok tersedia otomatis disesuaikan.");
+        } catch (\Throwable $e) {
+            return back()->with('toast_error', 'Gagal mencatat buku rusak: ' . $e->getMessage());
         }
     }
 
@@ -223,6 +387,20 @@ class BukuController extends Controller
                          ->with('toast_success', 'Data Berhasil Dihapus!');
     }
 
+    /** Hapus massal buku terpilih (soft delete). */
+    public function bulkHapus(Request $request)
+    {
+        $data = $request->validate([
+            'selected'   => ['required', 'array', 'min:1'],
+            'selected.*' => ['integer', 'exists:buku,id'],
+        ]);
+
+        $count = Buku::whereIn('id', $data['selected'])->delete();
+
+        return redirect()->route($this->routePrefix() . '.buku')
+            ->with('toast_success', "{$count} buku berhasil dihapus.");
+    }
+
     // Print langsung
     public function cetak($id)
     {
@@ -245,17 +423,32 @@ class BukuController extends Controller
             'file' => 'required|mimes:xlsx,xls,csv'
         ]);
 
+        $import = new BukuImport;
+
         try {
-            Excel::import(new BukuImport, $request->file('file'));
+            Excel::import($import, $request->file('file'));
+
+            if ($import->errors) {
+                $tampil = array_slice($import->errors, 0, 20);
+                if (count($import->errors) > 20) {
+                    $tampil[] = 'dan ' . (count($import->errors) - 20) . ' error lainnya.';
+                }
+                return redirect()->route($this->routePrefix() . '.buku')
+                    ->with('toast_error', 'Import dibatalkan karena ada data yang salah. Periksa daftar error.')
+                    ->withErrors(['import' => $tampil]);
+            }
+
+            $msg = "Import berhasil: {$import->jumlahMasuk} judul buku ditambahkan.";
+            if ($import->warnings) {
+                $msg .= ' (' . count($import->warnings) . ' baris duplikat dilewati)';
+                return redirect()->route($this->routePrefix() . '.buku')
+                    ->with('toast_warning', $msg)
+                    ->withErrors(['import' => array_slice($import->warnings, 0, 20)]);
+            }
 
             return redirect()->route($this->routePrefix() . '.buku')
-                ->with('toast_success', 'Import buku berhasil!');
+                ->with('toast_success', $msg);
 
-        } catch (\Maatwebsite\Excel\Validators\ValidationException $e) {
-            $failures = $e->failures();
-            return redirect()->route($this->routePrefix() . '.buku')
-                ->with('toast_error', 'Import gagal pada baris: ' .
-                    $failures[0]->row() . ' - ' . $failures[0]->errors()[0]);
         } catch (Exception $e) {
             return redirect()->route($this->routePrefix() . '.buku')
                 ->with('toast_error', 'Kesalahan: ' . $e->getMessage());
@@ -264,11 +457,11 @@ class BukuController extends Controller
 
 
 
-    // Download katalog ke Excel (ikut filter pencarian & kategori yang sedang aktif)
+    // Download katalog ke Excel (ikut filter pencarian, kategori, jenis & kondisi yang sedang aktif)
     public function export_excel(Request $request)
     {
         return Excel::download(
-            new BukuKatalogExport($request->q, $request->kategori, $request->jenis),
+            new BukuKatalogExport($request->q, $request->kategori, $request->jenis, $request->kondisi),
             'katalog_buku_' . now()->format('Ymd_His') . '.xlsx'
         );
     }
@@ -305,8 +498,9 @@ class BukuController extends Controller
         $barcode = new DNS1D();
         $barcode->setStorPath(storage_path('barcodes/'));
 
-        // Ambil barcode PNG dalam base64
-        $barcodePng = $barcode->getBarcodePNG($no_barcode, 'EAN13', 2, 50, [0,0,0], true);
+        // Ambil barcode PNG dalam base64 (EAN13 jika 12-13 digit angka, selain itu C128)
+        $barcodeType = preg_match('/^\d{12,13}$/', (string) $no_barcode) ? 'EAN13' : 'C128';
+        $barcodePng = $barcode->getBarcodePNG($no_barcode, $barcodeType, 2, 50, [0,0,0], true);
         $barcodeImg = Image::make(base64_decode($barcodePng));
 
         // Tentukan ruang tambahan

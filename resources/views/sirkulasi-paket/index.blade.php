@@ -146,6 +146,7 @@
                     <th>Judul Buku Paket</th>
                     <th>Tgl Pinjam</th>
                     <th>Jatuh Tempo</th>
+                    <th>Kondisi Kembali</th>
                   </tr>
                 </thead>
                 <tbody id="tbodyPaketKembali"></tbody>
@@ -167,20 +168,46 @@
           <h3 class="block-title">Daftar Sirkulasi Buku Paket</h3>
         </div>
         <div class="block-content block-content-full">
-          <form method="GET" action="{{ route($prefix . '.sirkulasi_paket.index') }}" class="row g-2 mb-3">
+          @php
+            $hariIni = now()->toDateString();
+            $isHariIni = request('dari') === $hariIni && request('sampai') === $hariIni;
+          @endphp
+          <form method="GET" action="{{ route($prefix . '.sirkulasi_paket.index') }}" class="row g-2 mb-3 align-items-end">
             <input type="hidden" name="tab" value="daftar">
-            <div class="col-12 col-md-5">
-              <input type="text" name="q" value="{{ request('q') }}" class="form-control form-control-sm" placeholder="Cari nama/NISN siswa atau judul buku...">
+            <div class="col-12 col-md-3">
+              <label class="form-label fs-xs mb-1">Cari</label>
+              <input type="text" name="q" value="{{ request('q') }}" class="form-control form-control-sm" placeholder="Nama/NISN siswa atau judul buku...">
             </div>
-            <div class="col-6 col-md-3">
+            <div class="col-6 col-md-2">
+              <label class="form-label fs-xs mb-1">Status</label>
               <select name="status" class="form-select form-select-sm">
                 <option value="">Semua Status</option>
                 <option value="dipinjam" {{ request('status') === 'dipinjam' ? 'selected' : '' }}>Dipinjam</option>
                 <option value="kembali" {{ request('status') === 'kembali' ? 'selected' : '' }}>Kembali</option>
               </select>
             </div>
-            <div class="col-6 col-md-2 d-grid">
+            <div class="col-6 col-md-2">
+              <label class="form-label fs-xs mb-1">Dari Tanggal</label>
+              <input type="date" name="dari" value="{{ request('dari') }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-6 col-md-2">
+              <label class="form-label fs-xs mb-1">Sampai Tanggal</label>
+              <input type="date" name="sampai" value="{{ request('sampai') }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-12 col-md-3 d-flex flex-wrap gap-1">
               <button type="submit" class="btn btn-sm btn-primary"><i class="fa fa-search me-1"></i> Filter</button>
+              <a href="{{ route($prefix . '.sirkulasi_paket.index', array_merge(request()->only('q', 'status'), ['tab' => 'daftar', 'dari' => $hariIni, 'sampai' => $hariIni])) }}"
+                 class="btn btn-sm {{ $isHariIni ? 'btn-info' : 'btn-alt-info' }}">
+                <i class="fa fa-calendar-day me-1"></i> Hari Ini
+              </a>
+              @if(request()->filled('q') || request()->filled('status') || request()->filled('dari') || request()->filled('sampai'))
+                <a href="{{ route($prefix . '.sirkulasi_paket.index', ['tab' => 'daftar']) }}" class="btn btn-sm btn-alt-secondary" title="Reset Filter">
+                  <i class="fa fa-times"></i>
+                </a>
+              @endif
+              <a href="{{ route($prefix . '.sirkulasi_paket.export', request()->only('q', 'status', 'dari', 'sampai')) }}" class="btn btn-sm btn-success">
+                <i class="fa fa-file-excel me-1"></i> Export Excel
+              </a>
             </div>
           </form>
 
@@ -342,7 +369,7 @@
     info.textContent = `Siswa: ${data.siswa.nama} (${data.siswa.kelas} • NISN: ${data.siswa.nisn}) — ${data.loans.length} buku paket aktif`;
 
     if (data.loans.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">Tidak ada buku paket yang sedang dipinjam siswa ini.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">Tidak ada buku paket yang sedang dipinjam siswa ini.</td></tr>';
       return;
     }
 
@@ -353,6 +380,14 @@
         <td>${l.judul}</td>
         <td>${l.borrowed_at || '-'}</td>
         <td>${l.due_date || '-'}</td>
+        <td>
+          <select name="conditions[${l.id}]" class="form-select form-select-sm mb-1">
+            <option value="baik">Baik</option>
+            <option value="rusak_ringan">Rusak Ringan (Perbaikan)</option>
+            <option value="rusak_berat">Rusak Berat (Keluar Permanen)</option>
+          </select>
+          <input type="text" name="notes[${l.id}]" class="form-control form-control-sm" placeholder="Keterangan jika rusak...">
+        </td>
       </tr>
     `).join('');
   });

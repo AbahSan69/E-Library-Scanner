@@ -25,7 +25,7 @@ class PengembalianController extends Controller
     {
         $peminjaman = Peminjaman::with(['siswa', 'detail.buku'])
             ->whereHas('detail.buku', function ($q) use ($barcode) {
-                $q->where('no_barcode', $barcode);
+                $q->where('no_barcode', $barcode)->orWhere('kode_buku', $barcode);
             })
             ->where('status', 'Dipinjam')
             ->first();
@@ -100,7 +100,7 @@ class PengembalianController extends Controller
 
     public function show($kode)
     {
-        $buku = Buku::where('no_barcode', $kode)->first();
+        $buku = Buku::where('no_barcode', $kode)->orWhere('kode_buku', $kode)->first();
 
         if ($buku) {
             return response()->json([
@@ -117,8 +117,8 @@ class PengembalianController extends Controller
 
     public function show_siswa_by_buku($kodeBuku)
     {
-        // 1️⃣ Cari buku berdasarkan BARCODE
-        $buku = Buku::where('no_barcode', $kodeBuku)->first();
+        // 1️⃣ Cari buku berdasarkan BARCODE / KODE BUKU
+        $buku = Buku::where('no_barcode', $kodeBuku)->orWhere('kode_buku', $kodeBuku)->first();
 
         // ❌ Barcode tidak ditemukan
         if (!$buku) {

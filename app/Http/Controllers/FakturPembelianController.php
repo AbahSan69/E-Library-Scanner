@@ -36,13 +36,12 @@ class FakturPembelianController extends Controller
             'items.required'   => 'Minimal 1 item buku.',
         ]);
 
-        // Cocokkan kode ke buku (kode_buku atau no_barcode EAN13)
+        // Cocokkan barcode buku (no_barcode EAN-13)
         $kodeList = collect($data['items'])->pluck('kode')->map(fn ($k) => trim($k))->unique()->values();
 
         $peta = [];
-        Buku::whereIn('kode_buku', $kodeList)->orWhereIn('no_barcode', $kodeList)->get()
+        Buku::whereIn('no_barcode', $kodeList)->get()
             ->each(function ($b) use (&$peta) {
-                if ($b->kode_buku)  $peta[$b->kode_buku]  = $b;
                 if ($b->no_barcode) $peta[$b->no_barcode] = $b;
             });
 
@@ -50,7 +49,7 @@ class FakturPembelianController extends Controller
         if ($tidakKetemu->isNotEmpty()) {
             return back()->withInput()->with(
                 'toast_error',
-                'Kode buku tidak ditemukan: ' . $tidakKetemu->implode(', ') . '. Daftarkan dulu lewat "Tambah Judul Baru".'
+                'Barcode buku tidak ditemukan: ' . $tidakKetemu->implode(', ') . '. Daftarkan dulu lewat "Tambah Judul Baru".'
             );
         }
 
@@ -128,7 +127,7 @@ class FakturPembelianController extends Controller
 
         $buku = $kode === ''
             ? null
-            : Buku::where('kode_buku', $kode)->orWhere('no_barcode', $kode)->first(['id', 'judul', 'stok']);
+            : Buku::where('no_barcode', $kode)->first(['id', 'judul', 'stok']);
 
         return $buku
             ? response()->json($buku)

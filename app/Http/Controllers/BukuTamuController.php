@@ -145,6 +145,18 @@ class BukuTamuController extends Controller
         return back()->with('success', 'Data kunjungan dihapus.');
     }
 
+    public function bulkDestroy(Request $request)
+    {
+        $data = $request->validate([
+            'selected'   => ['required', 'array', 'min:1'],
+            'selected.*' => ['integer', 'exists:buku_tamu,id'],
+        ]);
+
+        $count = BukuTamu::whereIn('id', $data['selected'])->delete();
+
+        return back()->with('success', "{$count} data kunjungan berhasil dihapus.");
+    }
+
     public function export(Request $request)
     {
         $f = $this->filters($request);

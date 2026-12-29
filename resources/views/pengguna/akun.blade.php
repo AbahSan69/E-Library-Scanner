@@ -20,7 +20,13 @@
         <div class="block block-rounded">
           <div class="block-header block-header-default">
             <h3 class="block-title">Daftar Akun Pengguna (Total: {{ $total_akun ?? 0 }})</h3>
-            <div class="block-options">
+            <div class="block-options d-flex flex-wrap gap-2">
+              <form id="bulkHapusAkunForm" action="{{ route('admin.akun.bulk_hapus') }}" method="POST" class="m-0">
+                @csrf
+                <button type="button" id="bulkHapusAkunBtn" class="btn btn-sm btn-alt-danger btn-touch-sm" disabled>
+                  <i class="fa fa-fw fa-trash me-1"></i> Hapus Terpilih
+                </button>
+              </form>
               <button type="button" class="btn btn-sm btn-alt-primary btn-touch-sm" data-bs-toggle="modal" data-bs-target="#modal-tambah-akun">
                 <i class="fa fa-fw fa-plus me-1"></i> Tambah Akun
               </button>
@@ -39,6 +45,7 @@
               <table class="table table-bordered table-striped table-vcenter fs-sm">
                 <thead>
                   <tr>
+                    <th class="text-center" style="width: 40px;"><input type="checkbox" id="selectAllAkun"></th>
                     <th class="text-center" style="width: 60px;">No</th>
                     <th>Nama</th>
                     <th>Email</th>
@@ -55,6 +62,9 @@
                       $isActive = $list_akun->isActiveAccount();
                     @endphp
                     <tr>
+                      <td class="text-center">
+                        <input type="checkbox" class="chk-akun" value="{{ $list_akun->id }}" {{ $isSelf ? 'disabled' : '' }}>
+                      </td>
                       <td class="text-center">{{ $akun->firstItem() + $idx }}</td>
                       <td class="fw-semibold">
                         {{ $list_akun->name }}
@@ -95,7 +105,7 @@
                     </tr>
                   @empty
                     <tr>
-                      <td colspan="7" class="text-center text-muted py-4">Tidak ada akun pengguna yang ditemukan.</td>
+                      <td colspan="8" class="text-center text-muted py-4">Tidak ada akun pengguna yang ditemukan.</td>
                     </tr>
                   @endforelse
                 </tbody>
@@ -295,6 +305,46 @@
       }
     });
   }
+
+  (function () {
+    const selectAll = document.getElementById('selectAllAkun');
+    const btn = document.getElementById('bulkHapusAkunBtn');
+    const form = document.getElementById('bulkHapusAkunForm');
+    if (!btn || !form) return;
+
+    const getChecked = () => Array.from(document.querySelectorAll('.chk-akun:checked')).map(c => c.value);
+    const syncBtn = () => { btn.disabled = getChecked().length === 0; };
+
+    selectAll?.addEventListener('change', () => {
+      document.querySelectorAll('.chk-akun:not(:disabled)').forEach(c => c.checked = selectAll.checked);
+      syncBtn();
+    });
+    document.querySelectorAll('.chk-akun').forEach(c => c.addEventListener('change', syncBtn));
+
+    btn.addEventListener('click', () => {
+      const ids = getChecked();
+      if (ids.length === 0) return;
+      Swal.fire({
+        title: 'Hapus Massal Akun?',
+        text: `Anda akan menghapus ${ids.length} akun pengguna terpilih. Lanjutkan?`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#B22222',
+        cancelButtonColor: '#A9A9A9',
+        confirmButtonText: 'Ya, Hapus',
+        cancelButtonText: 'Batal'
+      }).then((result) => {
+        if (!result.isConfirmed) return;
+        form.querySelectorAll('input[name="selected[]"]').forEach(el => el.remove());
+        ids.forEach(id => {
+          const i = document.createElement('input');
+          i.type = 'hidden'; i.name = 'selected[]'; i.value = id;
+          form.appendChild(i);
+        });
+        form.submit();
+      });
+    });
+  })();
 </script>
 @endpush
 @endsection

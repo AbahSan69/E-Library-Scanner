@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Enums\CollectionType;
 use App\Enums\CopyStatus;
+use App\Enums\StockMutationType;
 use App\Models\BookCopy;
+use App\Models\BookDamageLog;
 use App\Models\Buku;
 use App\Models\Denda;
 use App\Models\DetailPeminjaman;
@@ -78,7 +80,7 @@ class SirkulasiService
                     $copiesToBorrow = collect([$specificCopy]);
                     $qty = 1;
                 } else {
-                    $buku = Buku::where('no_barcode', $kode)->lockForUpdate()->first();
+                    $buku = Buku::where('no_barcode', $kode)->orWhere('kode_buku', $kode)->lockForUpdate()->first();
                     if (!$buku) {
                         throw new DomainException("Buku dengan barcode {$kode} tidak ditemukan.");
                     }
@@ -154,13 +156,17 @@ class SirkulasiService
 
         DB::transaction(function () use ($siswaId, $items, $userId, &$gagal, &$infoDenda, &$totalDenda, &$berhasilCount) {
             foreach ($items as $item) {
-                $kode = trim((string) ($item['kode'] ?? ''));
-                $qty  = max(1, (int) ($item['qty'] ?? 1));
+                $kode       = trim((string) ($item['kode'] ?? ''));
+                $qty        = max(1, (int) ($item['qty'] ?? 1));
+                $kondisi    = trim((string) ($item['kondisi'] ?? 'baik'));
+                $keterangan = trim((string) ($item['keterangan'] ?? ''));
+                $isDamaged  = in_array($kondisi, ['rusak', 'rusak_ringan', 'rusak_perbaikan', 'rusak_berat'], true);
+                $targetStatus = $isDamaged ? CopyStatus::RUSAK_PERBAIKAN : CopyStatus::TERSEDIA;
 
                 $specificCopy = BookCopy::where('barcode', $kode)->lockForUpdate()->first();
                 $buku = $specificCopy
                     ? Buku::whereKey($specificCopy->title_id)->lockForUpdate()->first()
-                    : Buku::where('no_barcode', $kode)->lockForUpdate()->first();
+                    : Buku::where('no_barcode', $kode)->orWhere('kode_buku', $kode)->lockForUpdate()->first();
 
                 if (!$buku) {
                     $gagal[] = "Barcode {$kode} tidak ditemukan di database buku.";
@@ -193,9 +199,11 @@ class SirkulasiService
 
                 // Kembalikan eksemplar fisik via StockLedgerService
                 $returnedCopiesCount = 0;
+                $returnedCopies = [];
                 if ($specificCopy && $specificCopy->status === CopyStatus::DIPINJAM) {
                     $qty = 1;
-                    $this->ledger->returnCopy($specificCopy, 'pengembalian', $detail->id_peminjaman, CopyStatus::TERSEDIA, $userId);
+                    $this->ledger->returnCopy($specificCopy, 'pengembalian', $detail->id_peminjaman, $targetStatus, $userId, $keterangan ?: null);
+                    $returnedCopies[] = $specificCopy;
                     DB::table('detail_peminjaman_copies')
                         ->where('detail_peminjaman_id', $detail->id)
                         ->where('book_copy_id', $specificCopy->id)
@@ -212,7 +220,8 @@ class SirkulasiService
                     foreach ($linkedLinks as $link) {
                         $copy = BookCopy::whereKey($link->book_copy_id)->lockForUpdate()->first();
                         if ($copy && $copy->status === CopyStatus::DIPINJAM) {
-                            $this->ledger->returnCopy($copy, 'pengembalian', $detail->id_peminjaman, CopyStatus::TERSEDIA, $userId);
+                            $this->ledger->returnCopy($copy, 'pengembalian', $detail->id_peminjaman, $targetStatus, $userId, $keterangan ?: null);
+                            $returnedCopies[] = $copy;
                         }
                         DB::table('detail_peminjaman_copies')
                             ->where('id', $link->id)
@@ -230,19 +239,47 @@ class SirkulasiService
                             ->get();
 
                         foreach ($fallbackCopies as $fbCopy) {
-                            $this->ledger->returnCopy($fbCopy, 'pengembalian', $detail->id_peminjaman, CopyStatus::TERSEDIA, $userId);
+                            $this->ledger->returnCopy($fbCopy, 'pengembalian', $detail->id_peminjaman, $targetStatus, $userId, $keterangan ?: null);
+                            $returnedCopies[] = $fbCopy;
                             $returnedCopiesCount++;
                         }
                     }
 
                     // Jika masih ada sisa (data sangat lama tanpa BookCopy dipinjam), sinkronkan kolom legacy secara aman
                     $stillRemaining = $qty - $returnedCopiesCount;
-                    if ($stillRemaining > 0) {
+                    if ($stillRemaining > 0 && !$isDamaged) {
                         $buku->increment('stok', $stillRemaining);
                         $buku->refresh();
                         if ($buku->stok > 0) {
                             $buku->update(['status' => 'Tersedia']);
                         }
+                    }
+                }
+
+                if ($isDamaged) {
+                    $note = $keterangan !== '' ? $keterangan : 'Rusak saat pengembalian';
+                    foreach ($returnedCopies as $retCopy) {
+                        if ($kondisi === 'rusak_berat') {
+                            $this->ledger->retireCopy(
+                                $retCopy,
+                                StockMutationType::RUSAK,
+                                $note,
+                                'pengembalian',
+                                $detail->id_peminjaman,
+                                $userId
+                            );
+                        }
+                        BookDamageLog::create([
+                            'buku_id'         => $buku->id,
+                            'book_copy_id'    => $retCopy->id,
+                            'siswa_id'        => $siswaId,
+                            'qty'             => 1,
+                            'tanggal'         => now()->toDateString(),
+                            'jenis_kerusakan' => $kondisi === 'rusak_berat' ? BookDamageLog::BERAT_PERMANEN : BookDamageLog::RINGAN_PERBAIKAN,
+                            'sumber'          => 'pengembalian_bacaan',
+                            'keterangan'      => $note,
+                            'user_id'         => $userId,
+                        ]);
                     }
                 }
 

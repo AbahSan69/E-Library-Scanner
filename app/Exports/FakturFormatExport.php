@@ -14,7 +14,7 @@ class FakturFormatExport implements FromArray, WithHeadings, WithColumnFormattin
 {
     public function headings(): array
     {
-        return ['no_faktur', 'tanggal', 'supplier', 'sumber_dana', 'catatan', 'kode_buku', 'qty', 'harga'];
+        return ['no_faktur', 'tanggal', 'supplier', 'sumber_dana', 'catatan', 'no_barcode', 'qty', 'harga'];
     }
 
     public function array(): array
@@ -23,14 +23,14 @@ class FakturFormatExport implements FromArray, WithHeadings, WithColumnFormattin
         $sd  = FakturPembelian::SUMBER_DANA[0];
 
         return [
-            ['CONTOH/001', $tgl, 'Penerbit Erlangga', $sd, 'Contoh: pengadaan buku teks', 'BK-2026-001', 10, 50000],
-            ['CONTOH/001', $tgl, 'Penerbit Erlangga', $sd, 'Contoh: pengadaan buku teks', 'BK-2026-002', 5, 75000],
+            ['CONTOH/001', $tgl, 'Penerbit Erlangga', $sd, 'Contoh: pengadaan buku teks', '8990000000011', 10, 50000],
+            ['CONTOH/001', $tgl, 'Penerbit Erlangga', $sd, 'Contoh: pengadaan buku teks', '8990000000028', 5, 75000],
         ];
     }
 
     public function columnFormats(): array
     {
-        // teks supaya tanggal & kode tidak diubah Excel
+        // teks supaya tanggal & barcode tidak diubah Excel
         return [
             'A' => NumberFormat::FORMAT_TEXT,
             'B' => NumberFormat::FORMAT_TEXT,

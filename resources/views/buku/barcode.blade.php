@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
@@ -64,13 +64,17 @@
 
         <div class="book-title">{{ $book->judul }}</div>
 
+        @php
+            $code = $book->no_barcode;
+            $fmt  = preg_match('/^\d{12,13}$/', (string) $code) ? 'EAN13' : 'C128';
+        @endphp
         <div class="barcode">
             <img src="data:image/png;base64,{{ 
-                DNS1D::getBarcodePNG($book->no_barcode, 'EAN13', 3, 100, [0,0,0], true) 
+                DNS1D::getBarcodePNG($code, $fmt, 3, 100, [0,0,0], true) 
             }}" alt="barcode">
         </div>
 
-        <div class="barcode-number">{{ $book->no_barcode }}</div>
+        <div class="barcode-number">{{ $code }}</div>
     </div>
 </body>
 </html>

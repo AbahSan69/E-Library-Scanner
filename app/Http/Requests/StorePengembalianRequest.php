@@ -45,8 +45,10 @@ class StorePengembalianRequest extends FormRequest
         $decoded = is_array($raw) ? $raw : json_decode((string) $raw, true);
 
         return collect($decoded ?? [])->map(fn ($item) => [
-            'kode' => trim((string) ($item['kode'] ?? '')),
-            'qty'  => max(1, (int) ($item['qty'] ?? 1)),
+            'kode'       => trim((string) ($item['kode'] ?? '')),
+            'qty'        => max(1, (int) ($item['qty'] ?? 1)),
+            'kondisi'    => trim((string) ($item['kondisi'] ?? 'baik')),
+            'keterangan' => trim((string) ($item['keterangan'] ?? '')),
         ])->values()->all();
     }
 }

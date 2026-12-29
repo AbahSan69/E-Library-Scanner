@@ -1,4 +1,4 @@
-﻿@extends('layouts.app')
+@extends('layouts.app')
 
 @section('content')
 @php
@@ -177,7 +177,13 @@
           <div class="block block-rounded">
             <div class="block-header block-header-default">
               <h3 class="block-title">Daftar Peminjaman (Total : {{ $peminjaman->total() }})</h3>
-              <div class="block-options">
+              <div class="block-options d-flex flex-wrap align-items-center gap-2">
+                <form id="bulkHapusPinjamForm" action="{{ route('admin.peminjaman.bulk_hapus') }}" method="POST" class="d-inline m-0">
+                  @csrf
+                  <button type="button" id="bulkHapusPinjamBtn" class="btn btn-sm btn-alt-danger" disabled>
+                    <i class="fa fa-fw fa-trash me-1"></i>Hapus Terpilih
+                  </button>
+                </form>
                 <button type="button" class="btn btn-sm btn-alt-success" data-go-tab="export">
                   <i class="fa fa-fw fa-file-excel me-1"></i>Export
                 </button>
@@ -191,6 +197,9 @@
                 <table class="table table-vcenter table-hover table-stack mb-0">
                   <thead class="bg-body-light">
                     <tr>
+                      <th class="text-center" style="width: 45px;">
+                        <input type="checkbox" id="selectAllPinjam">
+                      </th>
                       <th class="text-center" style="width: 70px;">No</th>
                       <th style="width: 130px;">NISN</th>
                       <th>Nama Peminjam</th>
@@ -203,6 +212,9 @@
                   <tbody>
                     @forelse ($peminjaman as $list_peminjaman)
                       <tr>
+                        <td class="text-center stack-check" data-label="Pilih">
+                          <input type="checkbox" class="chk-pinjam" value="{{ $list_peminjaman->id }}">
+                        </td>
                         <td class="text-center fs-sm stack-hide" data-label="No">{{ $peminjaman->firstItem() + $loop->index }}</td>
                         <td class="fw-semibold fs-sm" data-label="NISN">{{ optional($list_peminjaman->siswa)->nisn ?: '-' }}</td>
                         <td class="fw-semibold fs-sm stack-title">{{ optional($list_peminjaman->siswa)->nama ?: '-' }}</td>
@@ -314,12 +326,13 @@
                             <th style="width: 140px;">Barcode</th>
                             <th>Judul</th>
                             <th style="width: 130px;">Status</th>
+                            <th style="width: 160px;">Kondisi</th>
                             <th style="width: 90px;">Qty</th>
                             <th style="width: 70px;">Aksi</th>
                           </tr>
                         </thead>
                         <tbody>
-                          <tr class="text-center text-muted"><td colspan="6">📚 Belum ada buku yang discan.</td></tr>
+                          <tr class="text-center text-muted"><td colspan="7">📚 Belum ada buku yang discan.</td></tr>
                         </tbody>
                       </table>
                     </div>
@@ -387,12 +400,13 @@
                             <th style="width: 140px;">Barcode</th>
                             <th>Judul</th>
                             <th style="width: 130px;">Status</th>
+                            <th style="width: 160px;">Kondisi</th>
                             <th style="width: 90px;">Qty</th>
                             <th style="width: 70px;">Aksi</th>
                           </tr>
                         </thead>
                         <tbody>
-                          <tr class="text-center text-muted"><td colspan="6">📚 Belum ada buku yang discan.</td></tr>
+                          <tr class="text-center text-muted"><td colspan="7">📚 Belum ada buku yang discan.</td></tr>
                         </tbody>
                       </table>
                     </div>
@@ -742,7 +756,7 @@
       if (state.daftar.length === 0) {
         const tr = el('tr', 'text-center text-muted');
         const td = el('td', '', '📚 Belum ada buku yang discan.');
-        td.colSpan = 6;
+        td.colSpan = cfg.prefix === 'pg' ? 7 : 6;
         tr.appendChild(td);
         tbody.appendChild(tr);
       } else {
@@ -750,6 +764,42 @@
           const invalid = b.status.startsWith('❌');
           const tr = el('tr', invalid ? 'table-danger' : '');
           [i + 1, b.kode, b.judul, b.status].forEach(function (v) { tr.appendChild(el('td', '', v)); });
+
+          if (cfg.prefix === 'pg') {
+            const tdKondisi = el('td');
+            const sel = el('select', 'form-select form-select-sm mb-1');
+            [
+              ['baik', 'Baik'],
+              ['rusak_ringan', 'Rusak (Perbaikan)'],
+              ['rusak_berat', 'Rusak Berat']
+            ].forEach(function (opt) {
+              const o = document.createElement('option');
+              o.value = opt[0];
+              o.textContent = opt[1];
+              if ((b.kondisi || 'baik') === opt[0]) o.selected = true;
+              sel.appendChild(o);
+            });
+            sel.disabled = invalid;
+            sel.addEventListener('change', function () {
+              b.kondisi = sel.value;
+              renderTable();
+            });
+            tdKondisi.appendChild(sel);
+            if (b.kondisi && b.kondisi !== 'baik') {
+              const ket = el('input', 'form-control form-control-sm');
+              ket.type = 'text';
+              ket.placeholder = 'Ket. rusak...';
+              ket.value = b.keterangan || '';
+              ket.addEventListener('input', function () {
+                b.keterangan = ket.value;
+                $('barcodes').value = JSON.stringify(
+                  state.daftar.filter(x => x.status === VALID).map(x => ({ kode: x.kode, qty: x.qty, kondisi: x.kondisi || 'baik', keterangan: x.keterangan || '' }))
+                );
+              });
+              tdKondisi.appendChild(ket);
+            }
+            tr.appendChild(tdKondisi);
+          }
 
           const tdQty = el('td');
           const inp = el('input', 'form-control form-control-sm');
@@ -772,7 +822,11 @@
 
       const valid = state.daftar.filter(function (b) { return b.status === VALID; });
       $('submit').disabled = !$('siswa-id').value || valid.length === 0;
-      $('barcodes').value = JSON.stringify(valid.map(function (b) { return { kode: b.kode, qty: b.qty }; }));
+      $('barcodes').value = JSON.stringify(valid.map(function (b) {
+        return cfg.prefix === 'pg'
+          ? { kode: b.kode, qty: b.qty, kondisi: b.kondisi || 'baik', keterangan: b.keterangan || '' }
+          : { kode: b.kode, qty: b.qty };
+      }));
     }
 
     function ubahQty(b, value) {
@@ -1046,6 +1100,47 @@
 
   /* ==================== TAB (ingat tab aktif) ==================== */
   const TAB_KEYS = ['daftar', 'pinjam', 'kembali', 'denda', 'export'];
+
+  // Hapus massal daftar peminjaman dengan konfirmasi SweetAlert2
+  (function () {
+    const selectAll = document.getElementById('selectAllPinjam');
+    const btn = document.getElementById('bulkHapusPinjamBtn');
+    const form = document.getElementById('bulkHapusPinjamForm');
+    if (!btn || !form) return;
+
+    const getChecked = () => Array.from(document.querySelectorAll('.chk-pinjam:checked')).map(c => c.value);
+    const syncBtn = () => { btn.disabled = getChecked().length === 0; };
+
+    selectAll?.addEventListener('change', () => {
+      document.querySelectorAll('.chk-pinjam').forEach(c => c.checked = selectAll.checked);
+      syncBtn();
+    });
+    document.querySelectorAll('.chk-pinjam').forEach(c => c.addEventListener('change', syncBtn));
+
+    btn.addEventListener('click', () => {
+      const ids = getChecked();
+      if (ids.length === 0) return;
+      Swal.fire({
+        title: 'Batalkan & Hapus Peminjaman?',
+        text: `Anda akan membatalkan/menghapus ${ids.length} transaksi peminjaman terpilih. Stok buku akan dikembalikan.`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#B22222',
+        cancelButtonColor: '#A9A9A9',
+        confirmButtonText: 'Ya, Hapus',
+        cancelButtonText: 'Batal'
+      }).then((result) => {
+        if (!result.isConfirmed) return;
+        form.querySelectorAll('input[name="selected[]"]').forEach(el => el.remove());
+        ids.forEach(id => {
+          const i = document.createElement('input');
+          i.type = 'hidden'; i.name = 'selected[]'; i.value = id;
+          form.appendChild(i);
+        });
+        form.submit();
+      });
+    });
+  })();
   const tabEksplisit = @json($tab_eksplisit ?? null);
   const tabServer = tabEksplisit || 'daftar';
 

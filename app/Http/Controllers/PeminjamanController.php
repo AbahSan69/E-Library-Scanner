@@ -166,6 +166,36 @@ class PeminjamanController extends Controller
         }
     }
 
+    /** Hapus / batalkan massal peminjaman terpilih secara aman melalui SirkulasiService. */
+    public function bulkHapus(Request $request, SirkulasiService $sirkulasi)
+    {
+        $data = $request->validate([
+            'selected'   => ['required', 'array', 'min:1'],
+            'selected.*' => ['integer', 'exists:peminjaman,id'],
+        ]);
+
+        $berhasil = 0;
+        $gagal = [];
+
+        foreach (Peminjaman::whereIn('id', $data['selected'])->get() as $peminjaman) {
+            try {
+                $sirkulasi->batalkan($peminjaman, auth()->id());
+                $berhasil++;
+            } catch (\Throwable $e) {
+                $gagal[] = "#{$peminjaman->id}: " . $e->getMessage();
+            }
+        }
+
+        $route = ((int) optional(auth()->user())->role_id === 2) ? 'petugas.peminjaman' : 'admin.peminjaman';
+        if ($gagal) {
+            return redirect()->route($route)
+                ->with($berhasil > 0 ? 'toast_warning' : 'toast_error', "{$berhasil} peminjaman dibatalkan. Gagal: " . implode('; ', array_slice($gagal, 0, 5)));
+        }
+
+        return redirect()->route($route)
+            ->with('toast_success', "{$berhasil} peminjaman berhasil dibatalkan dan stok dikembalikan.");
+    }
+
     public function cariSiswa(Request $request)
     {
         $query = Siswa::query()->aktif();
@@ -236,7 +266,7 @@ class PeminjamanController extends Controller
 
     public function show($kode)
     {
-        $buku = Buku::where('no_barcode', $kode)->first();
+        $buku = Buku::where('no_barcode', $kode)->orWhere('kode_buku', $kode)->first();
 
         if ($buku) {
             return response()->json([

@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Enums\CollectionType;
 use App\Enums\CopyStatus;
+use App\Enums\StockMutationType;
 use App\Models\AcademicYear;
 use App\Models\BookCopy;
+use App\Models\BookDamageLog;
 use App\Models\Buku;
 use App\Models\Siswa;
 use App\Models\TextbookLoan;
@@ -132,13 +134,18 @@ class SirkulasiPaketService
     /**
      * Pengembalian massal buku paket berdasarkan daftar ID TextbookLoan yang diceklis.
      */
-    public function kembalikanBanyak(int $siswaId, array $loanIds, ?int $userId = null): int
-    {
+    public function kembalikanBanyak(
+        int $siswaId,
+        array $loanIds,
+        ?int $userId = null,
+        array $conditions = [],
+        array $notes = []
+    ): int {
         if (empty($loanIds)) {
             throw new DomainException('Pilih minimal 1 buku paket untuk dikembalikan.');
         }
 
-        return DB::transaction(function () use ($siswaId, $loanIds, $userId) {
+        return DB::transaction(function () use ($siswaId, $loanIds, $userId, $conditions, $notes) {
             $loans = TextbookLoan::with(['buku', 'bookCopy'])
                 ->where('siswa_id', $siswaId)
                 ->whereIn('id', $loanIds)
@@ -151,8 +158,38 @@ class SirkulasiPaketService
             }
 
             foreach ($loans as $loan) {
+                $kondisi = $conditions[$loan->id] ?? 'baik';
+                $note    = trim((string) ($notes[$loan->id] ?? ''));
+                $isDamaged = in_array($kondisi, ['rusak_ringan', 'rusak_berat'], true);
+                $targetStatus = $isDamaged ? CopyStatus::RUSAK_PERBAIKAN : CopyStatus::TERSEDIA;
+
                 if ($loan->bookCopy && $loan->bookCopy->status === CopyStatus::DIPINJAM) {
-                    $this->ledger->returnCopy($loan->bookCopy, 'textbook_return', $loan->id, CopyStatus::TERSEDIA, $userId);
+                    $this->ledger->returnCopy($loan->bookCopy, 'textbook_return', $loan->id, $targetStatus, $userId, $note ?: null);
+
+                    if ($isDamaged) {
+                        $reason = $note !== '' ? $note : 'Rusak saat pengembalian buku paket';
+                        if ($kondisi === 'rusak_berat') {
+                            $this->ledger->retireCopy(
+                                $loan->bookCopy,
+                                StockMutationType::RUSAK,
+                                $reason,
+                                'textbook_return',
+                                $loan->id,
+                                $userId
+                            );
+                        }
+                        BookDamageLog::create([
+                            'buku_id'         => $loan->buku_id,
+                            'book_copy_id'    => $loan->book_copy_id,
+                            'siswa_id'        => $siswaId,
+                            'qty'             => 1,
+                            'tanggal'         => now()->toDateString(),
+                            'jenis_kerusakan' => $kondisi === 'rusak_berat' ? BookDamageLog::BERAT_PERMANEN : BookDamageLog::RINGAN_PERBAIKAN,
+                            'sumber'          => 'pengembalian_paket',
+                            'keterangan'      => $reason,
+                            'user_id'         => $userId,
+                        ]);
+                    }
                 }
 
                 $loan->update([

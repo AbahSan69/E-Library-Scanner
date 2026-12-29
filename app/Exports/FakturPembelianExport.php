@@ -12,7 +12,7 @@ class FakturPembelianExport implements FromCollection, WithHeadings, ShouldAutoS
 {
     public function headings(): array
     {
-        return ['No Faktur', 'Tanggal', 'Supplier', 'Sumber Dana', 'Catatan', 'Kode Buku', 'Judul', 'Qty', 'Harga', 'Subtotal'];
+        return ['No Faktur', 'Tanggal', 'Supplier', 'Sumber Dana', 'Catatan', 'No Barcode', 'Judul', 'Qty', 'Harga', 'Subtotal'];
     }
 
     public function collection()
@@ -26,7 +26,7 @@ class FakturPembelianExport implements FromCollection, WithHeadings, ShouldAutoS
                 $f->supplier,
                 $f->sumber_dana,
                 $f->catatan,
-                optional($d->buku)->kode_buku ?: optional($d->buku)->no_barcode,
+                optional($d->buku)->no_barcode,
                 optional($d->buku)->judul ?: '(buku sudah dihapus)',
                 $d->qty,
                 $d->harga,

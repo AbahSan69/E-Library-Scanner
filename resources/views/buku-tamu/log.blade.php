@@ -49,9 +49,17 @@
       <div class="block block-rounded">
         <div class="block-header block-header-default">
           <h3 class="block-title">Log Kunjungan</h3>
-          <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#modal-kunjungan">
-            <i class="fa fa-fw fa-plus me-1"></i>Tambah Manual
-          </button>
+          <div class="d-flex flex-wrap gap-2">
+            <form id="bulkHapusTamuForm" action="{{ route($prefix . '.buku-tamu.bulk_destroy') }}" method="POST" class="m-0">
+              @csrf
+              <button type="button" id="bulkHapusTamuBtn" class="btn btn-sm btn-alt-danger" disabled>
+                <i class="fa fa-fw fa-trash me-1"></i>Hapus Terpilih
+              </button>
+            </form>
+            <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#modal-kunjungan">
+              <i class="fa fa-fw fa-plus me-1"></i>Tambah Manual
+            </button>
+          </div>
         </div>
 
         <div class="block-content">
@@ -60,6 +68,7 @@
             <table class="table table-borderless table-striped table-vcenter fs-sm">
               <thead>
                 <tr>
+                  <th style="width:40px;"><input type="checkbox" id="selectAllTamu"></th>
                   <th>Waktu Hadir</th>
                   <th>Nama Siswa</th>
                   <th>Kelas</th>
@@ -86,6 +95,7 @@
                     ];
                   @endphp
                   <tr>
+                    <td><input type="checkbox" class="chk-tamu" value="{{ $r->id }}"></td>
                     <td class="text-nowrap">
                       <div class="fw-semibold">
                         {{ $data['jam_masuk'] }}
@@ -129,7 +139,7 @@
                   </tr>
                 @empty
                   <tr>
-                    <td colspan="6" class="text-center text-muted py-5">
+                    <td colspan="7" class="text-center text-muted py-5">
                       <i class="fa fa-2x fa-users d-block mb-2"></i>
                       Belum ada kunjungan pada tanggal/kriteria ini
                     </td>
@@ -209,5 +219,49 @@ document.getElementById('modal-kunjungan').addEventListener('show.bs.modal', fun
   el('m-keluar').value = row ? row.jam_keluar : '';
   el('m-keperluan').value = row ? row.keperluan : @json($keperluan[0]);
 });
+
+(function () {
+  const selectAll = document.getElementById('selectAllTamu');
+  const btn = document.getElementById('bulkHapusTamuBtn');
+  const form = document.getElementById('bulkHapusTamuForm');
+  if (!btn || !form) return;
+
+  const getChecked = () => Array.from(document.querySelectorAll('.chk-tamu:checked')).map(c => c.value);
+  const syncBtn = () => { btn.disabled = getChecked().length === 0; };
+
+  selectAll?.addEventListener('change', () => {
+    document.querySelectorAll('.chk-tamu').forEach(c => c.checked = selectAll.checked);
+    syncBtn();
+  });
+  document.querySelectorAll('.chk-tamu').forEach(c => c.addEventListener('change', syncBtn));
+
+  btn.addEventListener('click', () => {
+    const ids = getChecked();
+    if (ids.length === 0) return;
+    const doSubmit = () => {
+      form.querySelectorAll('input[name="selected[]"]').forEach(el => el.remove());
+      ids.forEach(id => {
+        const i = document.createElement('input');
+        i.type = 'hidden'; i.name = 'selected[]'; i.value = id;
+        form.appendChild(i);
+      });
+      form.submit();
+    };
+    if (window.Swal) {
+      Swal.fire({
+        title: 'Hapus Massal Kunjungan?',
+        text: `Anda akan menghapus ${ids.length} data kunjungan terpilih. Lanjutkan?`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#B22222',
+        cancelButtonColor: '#A9A9A9',
+        confirmButtonText: 'Ya, Hapus',
+        cancelButtonText: 'Batal'
+      }).then((r) => { if (r.isConfirmed) doSubmit(); });
+    } else if (confirm(`Hapus ${ids.length} data kunjungan terpilih?`)) {
+      doSubmit();
+    }
+  });
+})();
 </script>
 @endsection

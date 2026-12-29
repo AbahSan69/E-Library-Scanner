@@ -35,6 +35,7 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/simpan_buku', [BukuController::class, 'simpan_buku'])->name('simpan_buku');
         Route::post('/edit_buku', [BukuController::class, 'edit_buku'])->name('edit_buku');
         Route::delete('/hapus_buku/{id}', [BukuController::class, 'hapus_buku'])->name('hapus_buku');
+        Route::post('/buku/bulk-hapus', [BukuController::class, 'bulkHapus'])->name('buku.bulk_hapus');
         Route::get('/cetak/{id}', [BukuController::class, 'cetak'])->name('cetak');
         Route::get('/cetakPdf/{id}', [BukuController::class, 'cetakPdf'])->name('cetakPdf');
         Route::post('/import', [BukuController::class, 'import_excel'])->name('import');
@@ -47,6 +48,9 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/faktur/simpan', [FakturPembelianController::class, 'simpan'])->name('faktur.simpan');
         Route::delete('/faktur/{faktur}', [FakturPembelianController::class, 'hapus'])->middleware('permission:faktur.batalkan')->name('faktur.hapus');
         Route::post('/buku/sesuaikan-stok', [BukuController::class, 'sesuaikan_stok'])->middleware('permission:stok.koreksi')->name('sesuaikan_stok');
+        Route::post('/buku/bulk-kategori', [BukuController::class, 'bulkKategori'])->name('buku.bulk_kategori');
+        Route::post('/buku/generate-kode', [BukuController::class, 'generateKodeKosong'])->name('buku.generate_kode');
+        Route::post('/buku/catat-rusak', [BukuController::class, 'catatRusak'])->name('buku.catat_rusak');
         Route::get('/faktur/template', [FakturPembelianController::class, 'template'])->name('faktur.template');
         Route::get('/faktur/export', [FakturPembelianController::class, 'export'])->name('faktur.export');
         Route::post('/faktur/import', [FakturPembelianController::class, 'import'])->name('faktur.import');
@@ -76,6 +80,7 @@ Route::middleware(['auth'])->group(function () {
 
         Route::middleware('permission:sirkulasi_paket.kelola')->prefix('sirkulasi-paket')->name('sirkulasi_paket.')->group(function () {
             Route::get('/', [SirkulasiPaketController::class, 'index'])->name('index');
+            Route::get('/export', [SirkulasiPaketController::class, 'export'])->name('export');
             Route::post('/pinjam', [SirkulasiPaketController::class, 'pinjam'])->name('pinjam');
             Route::post('/kembali', [SirkulasiPaketController::class, 'kembali'])->name('kembali');
             Route::get('/siswa/{siswa}', [SirkulasiPaketController::class, 'pinjamanSiswa'])->name('siswa');
@@ -91,6 +96,7 @@ Route::middleware(['auth'])->group(function () {
         Route::post('/edit_peminjaman', [PeminjamanController::class, 'edit_peminjaman'])->name('edit_peminjaman');
         Route::post('/peminjaman/{peminjaman}/perpanjang', [PeminjamanController::class, 'perpanjang'])->name('peminjaman.perpanjang');
         Route::delete('/hapus_peminjaman/{id}', [PeminjamanController::class, 'hapus_peminjaman'])->name('hapus_peminjaman');
+        Route::post('/peminjaman/bulk-hapus', [PeminjamanController::class, 'bulkHapus'])->name('peminjaman.bulk_hapus');
         Route::get('/cariSiswa', [PeminjamanController::class, 'cariSiswa'])->name('cariSiswa');
         Route::post('/export', [PeminjamanController::class, 'export_pinjaman'])->name('export');
         Route::get('/get-buku/{kode}', [PeminjamanController::class, 'show'])->name('get-buku');
@@ -171,6 +177,7 @@ Route::middleware(['auth'])->group(function () {
             Route::post('/simpan_akun', [AkunController::class, 'simpan_akun'])->name('simpan_akun');
             Route::post('/edit_akun', [AkunController::class, 'edit_akun'])->name('edit_akun');
             Route::delete('/hapus_akun/{id}', [AkunController::class, 'hapus_akun'])->name('hapus_akun');
+            Route::post('/akun/bulk-hapus', [AkunController::class, 'bulkHapus'])->name('akun.bulk_hapus');
 
             Route::get('/peran-izin', [RolePermissionController::class, 'index'])->name('roles.index');
             Route::put('/peran-izin/{role}', [RolePermissionController::class, 'update'])->name('roles.update');
@@ -188,6 +195,7 @@ Route::middleware(['auth'])->group(function () {
                 Route::post('/', 'store')->name('store');
                 Route::put('/{bukuTamu}', 'update')->name('update');
                 Route::patch('/{bukuTamu}/keluar', 'keluar')->name('keluar');
+                Route::post('/bulk-destroy', 'bulkDestroy')->name('bulk_destroy');
                 Route::delete('/{bukuTamu}', 'destroy')->name('destroy');
             });
     });
@@ -200,6 +208,7 @@ Route::middleware(['auth'])->group(function () {
             Route::post('/simpan_buku', [BukuController::class, 'simpan_buku'])->middleware('permission:faktur.kelola')->name('simpan_buku');
             Route::post('/edit_buku', [BukuController::class, 'edit_buku'])->middleware('permission:faktur.kelola')->name('edit_buku');
             Route::delete('/hapus_buku/{id}', [BukuController::class, 'hapus_buku'])->middleware('permission:faktur.kelola')->name('hapus_buku');
+            Route::post('/buku/bulk-hapus', [BukuController::class, 'bulkHapus'])->middleware('permission:faktur.kelola')->name('buku.bulk_hapus');
             Route::get('/cetak/{id}', [BukuController::class, 'cetak'])->name('cetak');
             Route::get('/cetakPdf/{id}', [BukuController::class, 'cetakPdf'])->name('cetakPdf');
             Route::post('/import', [BukuController::class, 'import_excel'])->middleware('permission:faktur.kelola')->name('import');
@@ -209,6 +218,9 @@ Route::middleware(['auth'])->group(function () {
             Route::get('/format_buku', [BukuController::class, 'download_format'])->name('format_buku');
             Route::get('/buku/export', [BukuController::class, 'export_excel'])->name('buku.export');
             Route::post('/buku/sesuaikan-stok', [BukuController::class, 'sesuaikan_stok'])->middleware('permission:stok.koreksi')->name('sesuaikan_stok');
+            Route::post('/buku/bulk-kategori', [BukuController::class, 'bulkKategori'])->middleware('permission:faktur.kelola')->name('buku.bulk_kategori');
+            Route::post('/buku/generate-kode', [BukuController::class, 'generateKodeKosong'])->middleware('permission:faktur.kelola')->name('buku.generate_kode');
+            Route::post('/buku/catat-rusak', [BukuController::class, 'catatRusak'])->middleware('permission:faktur.kelola')->name('buku.catat_rusak');
 
             Route::get('/buku/lookup', [FakturPembelianController::class, 'lookup'])->name('buku.lookup');
             Route::post('/faktur/simpan', [FakturPembelianController::class, 'simpan'])->middleware('permission:faktur.kelola')->name('faktur.simpan');
@@ -254,6 +266,7 @@ Route::middleware(['auth'])->group(function () {
         //Sirkulasi & Denda (terpadu dengan SirkulasiService & StockLedgerService)
         Route::middleware('permission:sirkulasi_paket.kelola')->prefix('sirkulasi-paket')->name('sirkulasi_paket.')->group(function () {
             Route::get('/', [SirkulasiPaketController::class, 'index'])->name('index');
+            Route::get('/export', [SirkulasiPaketController::class, 'export'])->name('export');
             Route::post('/pinjam', [SirkulasiPaketController::class, 'pinjam'])->name('pinjam');
             Route::post('/kembali', [SirkulasiPaketController::class, 'kembali'])->name('kembali');
             Route::get('/siswa/{siswa}', [SirkulasiPaketController::class, 'pinjamanSiswa'])->name('siswa');
@@ -265,6 +278,7 @@ Route::middleware(['auth'])->group(function () {
             Route::post('/edit_peminjaman', [PeminjamanController::class, 'edit_peminjaman'])->name('edit_peminjaman');
             Route::post('/peminjaman/{peminjaman}/perpanjang', [PeminjamanController::class, 'perpanjang'])->name('peminjaman.perpanjang');
             Route::delete('/hapus_peminjaman/{id}', [PeminjamanController::class, 'hapus_peminjaman'])->name('hapus_peminjaman');
+        Route::post('/peminjaman/bulk-hapus', [PeminjamanController::class, 'bulkHapus'])->name('peminjaman.bulk_hapus');
             Route::get('/cariSiswa', [PeminjamanController::class, 'cariSiswa'])->name('cariSiswa');
             Route::post('/export', [PeminjamanController::class, 'export_pinjaman'])->name('export');
             Route::get('/get-buku/{kode}', [PeminjamanController::class, 'show'])->name('get-buku');
@@ -293,6 +307,7 @@ Route::middleware(['auth'])->group(function () {
                 Route::post('/', 'store')->name('store');
                 Route::put('/{bukuTamu}', 'update')->name('update');
                 Route::patch('/{bukuTamu}/keluar', 'keluar')->name('keluar');
+                Route::post('/bulk-destroy', 'bulkDestroy')->name('bulk_destroy');
                 Route::delete('/{bukuTamu}', 'destroy')->name('destroy');
             });
 

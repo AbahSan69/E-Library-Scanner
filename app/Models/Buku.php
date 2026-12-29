@@ -24,6 +24,7 @@ class Buku extends Model
         'tahun_terbit',
         'lokasi_rak',
         'kategori_id',
+        'sub_kategori',
         'type',
         'collection_type',
         'mapel',
@@ -73,6 +74,11 @@ class Buku extends Model
         return $this->hasMany(StockMutation::class, 'title_id');
     }
 
+    public function damageLogs()
+    {
+        return $this->hasMany(BookDamageLog::class, 'buku_id');
+    }
+
     public function scopeBacaan($query)
     {
         return $query->where('buku.collection_type', CollectionType::BACAAN);
@@ -119,8 +125,8 @@ class Buku extends Model
         ]);
     }
 
-    /** Filter katalog (dipakai index & export): pencarian teks + kategori ("none" = belum dikategorikan) */
-    public function scopeFilterKatalog($query, $q = null, $kategori = null)
+    /** Filter katalog (dipakai index & export): pencarian teks + kategori + kondisi */
+    public function scopeFilterKatalog($query, $q = null, $kategori = null, $kondisi = null)
     {
         $q = trim((string) $q);
 
@@ -131,25 +137,69 @@ class Buku extends Model
                   ->orWhere('buku.pengarang', 'like', "%{$q}%")
                   ->orWhere('buku.penerbit', 'like', "%{$q}%")
                   ->orWhere('buku.no_barcode', 'like', "%{$q}%")
-                  ->orWhere('buku.kode_buku', 'like', "%{$q}%");
+                  ->orWhere('buku.kode_buku', 'like', "%{$q}%")
+                  ->orWhere('buku.sub_kategori', 'like', "%{$q}%");
             });
         }
 
         if ($kategori !== null && $kategori !== '') {
-            $kategori === 'none'
-                ? $query->whereNull('buku.kategori_id')
-                : $query->where('buku.kategori_id', $kategori);
+            if ($kategori === 'none') {
+                $query->whereNull('buku.kategori_id');
+            } elseif (in_array($kategori, CollectionType::values(), true)) {
+                $query->where('buku.collection_type', $kategori);
+            } else {
+                $query->where('buku.kategori_id', $kategori);
+            }
+        }
+
+        if ($kondisi === 'rusak') {
+            $query->whereHas('copies', fn ($c) => $c->whereIn('status', [
+                CopyStatus::RUSAK_PERBAIKAN,
+                CopyStatus::RUSAK_BERAT,
+            ]));
+        } elseif ($kondisi === 'baik') {
+            $query->whereDoesntHave('copies', fn ($c) => $c->whereIn('status', [
+                CopyStatus::RUSAK_PERBAIKAN,
+                CopyStatus::RUSAK_BERAT,
+            ]));
         }
 
         return $query;
     }
 
+    /**
+     * Sinkronkan kategori_id dan collection_type agar selalu konsisten.
+     * Hanya ada 2 kategori resmi: "Buku Bacaan" (bacaan) dan "Buku Paket" (paket).
+     */
+    public static function resolveCategorySync(?int $kategoriId, ?string $collectionType): array
+    {
+        $paketId  = KategoriBuku::where('nama', 'Buku Paket')->value('id');
+        $bacaanId = KategoriBuku::where('nama', 'Buku Bacaan')->value('id');
+
+        if ($kategoriId && $paketId && (int) $kategoriId === (int) $paketId) {
+            return ['kategori_id' => $paketId, 'collection_type' => CollectionType::PAKET];
+        }
+        if ($kategoriId && $bacaanId && (int) $kategoriId === (int) $bacaanId) {
+            return ['kategori_id' => $bacaanId, 'collection_type' => CollectionType::BACAAN];
+        }
+
+        if ($collectionType === CollectionType::PAKET) {
+            return ['kategori_id' => $paketId ?: $kategoriId, 'collection_type' => CollectionType::PAKET];
+        }
+
+        return ['kategori_id' => $bacaanId ?: $kategoriId, 'collection_type' => CollectionType::BACAAN];
+    }
+
     protected static function booted()
     {
         static::creating(function (self $model) {
-            if (empty($model->collection_type)) {
-                $model->collection_type = CollectionType::BACAAN;
-            }
+            $synced = self::resolveCategorySync(
+                $model->kategori_id ? (int) $model->kategori_id : null,
+                $model->collection_type
+            );
+            $model->kategori_id     = $synced['kategori_id'];
+            $model->collection_type = $synced['collection_type'];
+
             if ($model->stok_tercatat === null) {
                 $model->stok_tercatat = max(0, (int) ($model->stok ?? 0));
             }

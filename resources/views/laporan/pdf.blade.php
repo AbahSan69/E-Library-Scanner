@@ -1,4 +1,4 @@
-﻿@php
+@php
   $rp  = function ($n) { return 'Rp ' . number_format((float) $n, 0, ',', '.'); };
   $tgl = function ($d) { return $d ? \Carbon\Carbon::parse($d)->format('d/m/Y') : '-'; };
   $bulanNama = \App\Services\LaporanBulananService::BULAN;
@@ -226,6 +226,19 @@
       <tr><td colspan="4" class="c muted">Belum ada data.</td></tr>
     @endforelse
   </tbody>
+</table>
+
+{{-- ===== 4. REKAPITULASI STOK KOLEKSI ===== --}}
+@php $stk = $stok ?? []; @endphp
+<h2>4. Rekapitulasi Stok Koleksi</h2>
+<table class="data" style="width:60%;">
+  <tr><td>Total judul buku</td><td class="r" style="width:90px;">{{ $stk['total_judul'] ?? 0 }}</td></tr>
+  <tr><td>Total stok tercatat (aset aktif)</td><td class="r">{{ $stk['total_tercatat'] ?? 0 }}</td></tr>
+  <tr><td>Tersedia</td><td class="r">{{ $stk['tersedia'] ?? 0 }}</td></tr>
+  <tr><td>Dipinjam</td><td class="r">{{ $stk['dipinjam'] ?? 0 }}</td></tr>
+  <tr><td>Rusak (dalam perbaikan)</td><td class="r">{{ $stk['rusak_perbaikan'] ?? 0 }}</td></tr>
+  <tr><td>Rusak berat (keluar permanen)</td><td class="r">{{ $stk['rusak_berat'] ?? 0 }}</td></tr>
+  <tr><td>Hilang</td><td class="r">{{ $stk['hilang'] ?? 0 }}</td></tr>
 </table>
 
 {{-- ===== TANDA TANGAN ===== --}}

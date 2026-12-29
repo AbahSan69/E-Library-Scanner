@@ -95,6 +95,9 @@ class LaporanBulananController extends Controller
 
     protected function namaFile(array $f, $ext)
     {
+        if (!empty($f['pakai_rentang'])) {
+            return 'laporan-perpustakaan-' . $f['dari'] . '_sd_' . $f['sampai'] . '.' . $ext;
+        }
         return 'laporan-perpustakaan-' . $f['tahun'] . '-' . str_pad($f['bulan'], 2, '0', STR_PAD_LEFT) . '.' . $ext;
     }
 
@@ -191,6 +194,37 @@ class LaporanBulananController extends Controller
         $r[] = ['Peringkat', 'Kelas', 'Frekuensi', 'Jumlah Anggota Meminjam'];
         foreach ($st['top_kelas'] as $i => $x) {
             $r[] = [$i + 1, $x->kelas, $x->frekuensi, $x->anggota];
+        }
+        $r[] = [];
+
+        // --- 4. Rekapitulasi Stok Koleksi
+        $stk = $d['stok'] ?? [];
+        if ($stk) {
+            $r[] = ['4. REKAPITULASI STOK KOLEKSI'];
+            $r[] = ['Total Judul', $stk['total_judul'] ?? 0];
+            $r[] = ['Total Stok Tercatat (Aset Aktif)', $stk['total_tercatat'] ?? 0];
+            $r[] = ['Tersedia', $stk['tersedia'] ?? 0];
+            $r[] = ['Dipinjam', $stk['dipinjam'] ?? 0];
+            $r[] = ['Rusak (Dalam Perbaikan)', $stk['rusak_perbaikan'] ?? 0];
+            $r[] = ['Rusak Berat (Keluar Permanen)', $stk['rusak_berat'] ?? 0];
+            $r[] = ['Total Rusak', $stk['rusak_total'] ?? 0];
+            $r[] = ['Hilang', $stk['hilang'] ?? 0];
+            $r[] = [];
+
+            if (!empty($stk['daftar_rusak']) && count($stk['daftar_rusak']) > 0) {
+                $r[] = ['Catatan Buku Rusak Periode Ini'];
+                $r[] = ['No', 'Tanggal', 'Judul Buku', 'Jenis Kerusakan', 'Peminjam (Jika Ada)', 'Keterangan'];
+                foreach ($stk['daftar_rusak'] as $i => $dr) {
+                    $r[] = [
+                        $i + 1,
+                        $this->tgl($dr->tanggal),
+                        optional($dr->buku)->judul ?: '-',
+                        $dr->jenis_kerusakan === 'berat_permanen' ? 'Rusak Berat' : 'Rusak Ringan',
+                        optional($dr->siswa)->nama ?: '-',
+                        $dr->keterangan,
+                    ];
+                }
+            }
         }
 
         return $r;

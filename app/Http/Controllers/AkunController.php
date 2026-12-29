@@ -158,4 +158,28 @@ class AkunController extends Controller
         return redirect()->route('admin.akun')
                          ->with('toast_success', 'Akun berhasil dihapus!');
     }
+
+    public function bulkHapus(Request $request, ActivityLogger $logger)
+    {
+        $data = $request->validate([
+            'selected'   => ['required', 'array', 'min:1'],
+            'selected.*' => ['integer', 'exists:users,id'],
+        ]);
+
+        $selfId = (int) auth()->id();
+        $deleted = 0;
+
+        foreach (User::whereIn('id', $data['selected'])->get() as $user) {
+            if ((int) $user->id === $selfId) {
+                continue;
+            }
+            $summary = ['name' => $user->name, 'email' => $user->email, 'role_id' => $user->role_id];
+            $logger->log('akun.hapus', $user, "Menghapus akun {$user->name} ({$user->email})", $summary, null);
+            $user->delete();
+            $deleted++;
+        }
+
+        return redirect()->route('admin.akun')
+            ->with('toast_success', "{$deleted} akun berhasil dihapus!");
+    }
 }

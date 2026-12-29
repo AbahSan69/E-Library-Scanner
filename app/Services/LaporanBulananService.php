@@ -2,6 +2,10 @@
 
 namespace App\Services;
 
+use App\Enums\CollectionType;
+use App\Enums\CopyStatus;
+use App\Models\BookCopy;
+use App\Models\BookDamageLog;
 use App\Models\Buku;
 use App\Models\Denda;
 use App\Models\DetailPeminjaman;
@@ -103,8 +107,26 @@ class LaporanBulananService
             $tahun = $now->year;
         }
 
-        $awal  = Carbon::create($tahun, $bulan, 1)->startOfDay();
-        $akhir = $awal->copy()->endOfMonth()->startOfDay();
+        $dariInput   = trim((string) ($in['dari'] ?? ''));
+        $sampaiInput = trim((string) ($in['sampai'] ?? ''));
+        $pakaiRentang = false;
+
+        try {
+            if ($dariInput !== '' && $sampaiInput !== '') {
+                $awal  = Carbon::parse($dariInput)->startOfDay();
+                $akhir = Carbon::parse($sampaiInput)->startOfDay();
+                if ($akhir->lt($awal)) {
+                    [$awal, $akhir] = [$akhir, $awal];
+                }
+                $pakaiRentang = true;
+            } else {
+                $awal  = Carbon::create($tahun, $bulan, 1)->startOfDay();
+                $akhir = $awal->copy()->endOfMonth()->startOfDay();
+            }
+        } catch (\Throwable $e) {
+            $awal  = Carbon::create($tahun, $bulan, 1)->startOfDay();
+            $akhir = $awal->copy()->endOfMonth()->startOfDay();
+        }
 
         $tingkat = isset($in['tingkat']) ? (string) $in['tingkat'] : '';
         if (!isset(self::TINGKAT[$tingkat])) {
@@ -116,15 +138,30 @@ class LaporanBulananService
             $status = '';
         }
 
+        $kategori = isset($in['kategori']) ? trim((string) $in['kategori']) : '';
+        if (!in_array($kategori, CollectionType::values(), true)) {
+            $kategori = '';
+        }
+
+        $kondisi = isset($in['kondisi']) ? trim((string) $in['kondisi']) : '';
+        if (!in_array($kondisi, ['baik', 'rusak'], true)) {
+            $kondisi = '';
+        }
+
         return [
-            'bulan'   => $bulan,
-            'tahun'   => $tahun,
-            'awal'    => $awal,
-            'akhir'   => $akhir,
-            'ddc'     => $this->kolomDdc ? trim((string) (isset($in['ddc']) ? $in['ddc'] : '')) : '',
-            'tingkat' => $tingkat,
-            'jurusan' => trim((string) (isset($in['jurusan']) ? $in['jurusan'] : '')),
-            'status'  => $status,
+            'bulan'         => $bulan,
+            'tahun'         => $tahun,
+            'dari'          => $pakaiRentang ? $awal->toDateString() : '',
+            'sampai'        => $pakaiRentang ? $akhir->toDateString() : '',
+            'pakai_rentang' => $pakaiRentang,
+            'awal'          => $awal,
+            'akhir'         => $akhir,
+            'kategori'      => $kategori,
+            'kondisi'       => $kondisi,
+            'ddc'           => $this->kolomDdc ? trim((string) (isset($in['ddc']) ? $in['ddc'] : '')) : '',
+            'tingkat'       => $tingkat,
+            'jurusan'       => trim((string) (isset($in['jurusan']) ? $in['jurusan'] : '')),
+            'status'        => $status,
         ];
     }
 
@@ -158,8 +195,18 @@ class LaporanBulananService
 
     protected function labelFilter(array $f): array
     {
-        $l = ['Periode' => self::BULAN[$f['bulan']] . ' ' . $f['tahun']];
+        $periode = !empty($f['pakai_rentang'])
+            ? $f['awal']->format('d/m/Y') . ' s.d. ' . $f['akhir']->format('d/m/Y')
+            : self::BULAN[$f['bulan']] . ' ' . $f['tahun'];
 
+        $l = ['Periode' => $periode];
+
+        if ($f['kategori'] !== '') {
+            $l['Kategori'] = $f['kategori'] === CollectionType::PAKET ? 'Buku Paket' : 'Buku Bacaan';
+        }
+        if ($f['kondisi'] !== '') {
+            $l['Kondisi'] = $f['kondisi'] === 'rusak' ? 'Rusak' : 'Baik';
+        }
         if ($f['ddc'] !== '') {
             $l['Klasifikasi DDC'] = $f['ddc'];
         }
@@ -201,6 +248,7 @@ class LaporanBulananService
             'sirkulasi' => $this->sirkulasi($f),
             'keuangan'  => $this->keuangan($f),
             'statistik' => $this->statistik($f),
+            'stok'      => $this->stok($f),
         ];
     }
 
@@ -210,6 +258,26 @@ class LaporanBulananService
 
     protected function terapkanFilter($q, array $f)
     {
+        if ($f['kategori'] !== '') {
+            $q->where('b.collection_type', $f['kategori']);
+        }
+
+        if ($f['kondisi'] === 'rusak') {
+            $q->whereExists(function ($sub) {
+                $sub->select(DB::raw(1))
+                    ->from('book_copies as bc')
+                    ->whereColumn('bc.title_id', 'b.id')
+                    ->whereIn('bc.status', [CopyStatus::RUSAK_PERBAIKAN, CopyStatus::RUSAK_BERAT]);
+            });
+        } elseif ($f['kondisi'] === 'baik') {
+            $q->whereNotExists(function ($sub) {
+                $sub->select(DB::raw(1))
+                    ->from('book_copies as bc')
+                    ->whereColumn('bc.title_id', 'b.id')
+                    ->whereIn('bc.status', [CopyStatus::RUSAK_PERBAIKAN, CopyStatus::RUSAK_BERAT]);
+            });
+        }
+
         if ($f['ddc'] !== '' && $this->kolomDdc) {
             $q->where('b.' . $this->kolomDdc, $f['ddc']);
         }
@@ -460,6 +528,73 @@ class LaporanBulananService
             'top_buku'    => $topBuku,
             'top_anggota' => $topAnggota,
             'top_kelas'   => $topKelas,
+        ];
+    }
+
+    // ------------------------------------------------------------------
+    // 4. Rekapitulasi stok koleksi (konsisten dengan book_copies & buku.stok_tercatat)
+    // ------------------------------------------------------------------
+
+    public function stok(array $f): array
+    {
+        $titleQuery = DB::table($this->tBuku . ' as b')->whereNull('b.deleted_at');
+        if ($f['kategori'] !== '') {
+            $titleQuery->where('b.collection_type', $f['kategori']);
+        }
+
+        $copyQuery = DB::table('book_copies as c')
+            ->join($this->tBuku . ' as b', 'b.id', '=', 'c.title_id')
+            ->whereNull('b.deleted_at');
+
+        if ($f['kategori'] !== '') {
+            $copyQuery->where('b.collection_type', $f['kategori']);
+        }
+
+        if ($f['kondisi'] === 'rusak') {
+            $copyQuery->whereIn('c.status', [CopyStatus::RUSAK_PERBAIKAN, CopyStatus::RUSAK_BERAT]);
+        } elseif ($f['kondisi'] === 'baik') {
+            $copyQuery->whereNotIn('c.status', [CopyStatus::RUSAK_PERBAIKAN, CopyStatus::RUSAK_BERAT]);
+        }
+
+        $byStatus = $copyQuery
+            ->groupBy('c.status')
+            ->selectRaw('c.status, COUNT(*) as total')
+            ->pluck('total', 'status')
+            ->map(fn ($v) => (int) $v)
+            ->all();
+
+        $tersedia       = $byStatus[CopyStatus::TERSEDIA] ?? 0;
+        $dipinjam       = $byStatus[CopyStatus::DIPINJAM] ?? 0;
+        $rusakPerbaikan = $byStatus[CopyStatus::RUSAK_PERBAIKAN] ?? 0;
+        $referensi      = $byStatus[CopyStatus::REFERENSI] ?? 0;
+        $rusakBerat     = $byStatus[CopyStatus::RUSAK_BERAT] ?? 0;
+        $hilang         = $byStatus[CopyStatus::HILANG] ?? 0;
+
+        $totalTercatat = $tersedia + $dipinjam + $rusakPerbaikan + $referensi;
+        $rusakTotal    = $rusakPerbaikan + $rusakBerat;
+
+        $a = $f['awal']->toDateString();
+        $z = $f['akhir']->toDateString();
+
+        $daftarRusak = BookDamageLog::with(['buku:id,judul,kode_buku,no_barcode,collection_type', 'siswa:id,nama,nisn,kelas'])
+            ->whereBetween('tanggal', [$a, $z])
+            ->when($f['kategori'] !== '', fn ($q) => $q->whereHas('buku', fn ($b) => $b->where('collection_type', $f['kategori'])))
+            ->orderByDesc('tanggal')
+            ->orderByDesc('id')
+            ->limit(100)
+            ->get();
+
+        return [
+            'total_judul'     => (int) $titleQuery->count(),
+            'total_tercatat'  => $totalTercatat,
+            'tersedia'        => $tersedia,
+            'dipinjam'        => $dipinjam,
+            'rusak_perbaikan' => $rusakPerbaikan,
+            'rusak_berat'     => $rusakBerat,
+            'rusak_total'     => $rusakTotal,
+            'hilang'          => $hilang,
+            'referensi'       => $referensi,
+            'daftar_rusak'    => $daftarRusak,
         ];
     }
 }

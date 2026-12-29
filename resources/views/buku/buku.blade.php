@@ -138,21 +138,22 @@
               <div class="d-flex flex-wrap gap-2 align-items-center">
                 <span class="badge bg-primary-light text-light">Bacaan: {{ number_format($total_bacaan ?? 0, 0, ',', '.') }} Eks</span>
                 <span class="badge bg-warning-light text-warning">Paket: {{ number_format($total_paket ?? 0, 0, ',', '.') }} Eks</span>
-                <span class="fw-bold text-nowrap">Total: {{ number_format($total_eksemplar ?? 0, 0, ',', '.') }} Eks</span>
+                <span class="badge bg-danger-light text-danger">Rusak: {{ number_format($total_rusak ?? 0, 0, ',', '.') }} Eks</span>
+                <span class="fw-bold text-nowrap">Total Tersedia: {{ number_format($total_eksemplar ?? 0, 0, ',', '.') }} Eks</span>
               </div>
             </div>
 
             {{-- Filter Cepat Jenis Koleksi --}}
             <div class="d-flex flex-wrap gap-2 mb-3 bg-white border rounded-4 shadow-sm p-2">
-              <a href="{{ route($prefix . '.buku', request()->only('q', 'kategori')) }}"
+              <a href="{{ route($prefix . '.buku', request()->only('q', 'kategori', 'kondisi')) }}"
                  class="btn btn-sm {{ empty($jenis) ? 'btn-primary' : 'btn-alt-secondary' }}">
                 Semua Koleksi
               </a>
-              <a href="{{ route($prefix . '.buku', array_merge(request()->only('q', 'kategori'), ['jenis' => 'bacaan'])) }}"
+              <a href="{{ route($prefix . '.buku', array_merge(request()->only('q', 'kategori', 'kondisi'), ['jenis' => 'bacaan'])) }}"
                  class="btn btn-sm {{ ($jenis ?? '') === 'bacaan' ? 'btn-primary' : 'btn-alt-secondary' }}">
                 <i class="fa fa-book me-1"></i> Buku Bacaan
               </a>
-              <a href="{{ route($prefix . '.buku', array_merge(request()->only('q', 'kategori'), ['jenis' => 'paket'])) }}"
+              <a href="{{ route($prefix . '.buku', array_merge(request()->only('q', 'kategori', 'kondisi'), ['jenis' => 'paket'])) }}"
                  class="btn btn-sm {{ ($jenis ?? '') === 'paket' ? 'btn-warning' : 'btn-alt-secondary' }}">
                 <i class="fa fa-layer-group me-1"></i> Buku Paket (Teks/BOS)
               </a>
@@ -170,8 +171,8 @@
           <div class="col-md" style="min-width:0">
             <div class="input-group flex-nowrap">
               <span class="input-group-text bg-body"><i class="fa fa-fw fa-search"></i></span>
-              <input type="text" class="form-control" name="q" value="{{ request('q') }}" placeholder="Cari judul, barcode, pengarang, ISBN..." aria-label="Cari buku">
-              @if (request()->filled('q') || request()->filled('kategori'))
+              <input type="text" class="form-control" name="q" value="{{ request('q') }}" placeholder="Cari judul, kode/barcode, pengarang, ISBN..." aria-label="Cari buku">
+              @if (request()->filled('q') || request()->filled('kategori') || request()->filled('kondisi'))
                 <a href="{{ route($prefix . '.buku', array_filter(['jenis' => $jenis ?? null])) }}"
                    class="btn btn-alt-secondary" title="Reset pencarian" aria-label="Reset pencarian">
                   <i class="fa fa-fw fa-times"></i>
@@ -181,12 +182,18 @@
             </div>
           </div>
           <div class="col-md-auto">
-            <select name="kategori" class="form-select" style="min-width:210px" onchange="this.form.submit()" aria-label="Filter kategori">
+            <select name="kategori" class="form-select" style="min-width:180px" onchange="this.form.submit()" aria-label="Filter kategori">
               <option value="">Semua Kategori</option>
-              <option value="none" {{ request('kategori') === 'none' ? 'selected' : '' }}>Belum dikategorikan</option>
               @foreach (($kategori_list ?? []) as $k)
                 <option value="{{ $k->id }}" {{ (string) request('kategori') === (string) $k->id ? 'selected' : '' }}>{{ $k->nama }}</option>
               @endforeach
+            </select>
+          </div>
+          <div class="col-md-auto">
+            <select name="kondisi" class="form-select" style="min-width:150px" onchange="this.form.submit()" aria-label="Filter kondisi">
+              <option value="">Semua Kondisi</option>
+              <option value="baik" {{ ($kondisi ?? '') === 'baik' ? 'selected' : '' }}>Kondisi Baik</option>
+              <option value="rusak" {{ ($kondisi ?? '') === 'rusak' ? 'selected' : '' }}>Ada Eksemplar Rusak</option>
             </select>
           </div>
         </div>
@@ -208,7 +215,7 @@
               <i class="fa fa-fw fa-file-import me-2"></i>Import data buku
             </button>
             @endcan
-            <a class="dropdown-item" href="{{ route($prefix . '.buku.export', request()->only('q', 'kategori', 'jenis')) }}">
+            <a class="dropdown-item" href="{{ route($prefix . '.buku.export', request()->only('q', 'kategori', 'jenis', 'kondisi')) }}">
               <i class="fa fa-fw fa-file-export me-2"></i>Export data buku (.xlsx)
             </a>
             <div class="dropdown-divider"></div>
@@ -240,8 +247,8 @@
               <div class="block-header block-header-default">
                 <h3 class="block-title">List Buku (Total : {{ $total_buku }})</h3>
                 <div class="block-options">
-                  {{-- Aksi massal: set kategori untuk buku terpilih (ganti action="#" dengan route-nya) --}}
-                  <form id="bulkKategoriForm" action="#" method="POST" class="d-inline-flex align-items-center gap-1 m-0 me-3">
+                  {{-- Aksi massal: set kategori untuk buku terpilih --}}
+                  <form id="bulkKategoriForm" action="{{ route($prefix . '.buku.bulk_kategori') }}" method="POST" class="d-inline-flex align-items-center gap-1 m-0 me-3">
                     @csrf
                     <select name="kategori_id" class="form-select form-select-sm" style="width: 170px;" required>
                       <option value="" disabled selected>Set kategori...</option>
@@ -254,13 +261,22 @@
                     </button>
                   </form>
 
-                  <form id="bulkDownloadForm" action="{{ route($prefix . '.downloadBulkBarcode') }}" method="POST" target="_blank" class="d-inline-flex align-items-center m-0">
+                  <form id="bulkDownloadForm" action="{{ route($prefix . '.downloadBulkBarcode') }}" method="POST" target="_blank" class="d-inline-flex align-items-center m-0 me-2">
                     @csrf
                     <span id="selectedCount" class="me-2 text-muted fw-semibold fs-sm"></span>
                     <button type="submit" id="downloadBtn" class="btn btn-sm btn-alt-info text-nowrap" title="Download Barcode Terpilih" disabled>
                       <i class="fa fa-fw fa-barcode me-1"></i>Download Barcode
                     </button>
                   </form>
+
+                  @can('faktur.kelola')
+                  <form id="bulkHapusForm" action="{{ route($prefix . '.buku.bulk_hapus') }}" method="POST" class="d-inline-flex align-items-center m-0">
+                    @csrf
+                    <button type="button" id="bulkHapusBtn" class="btn btn-sm btn-alt-danger text-nowrap" title="Hapus Buku Terpilih" disabled>
+                      <i class="fa fa-fw fa-trash me-1"></i>Hapus Terpilih
+                    </button>
+                  </form>
+                  @endcan
                 </div>
               </div>
 
@@ -318,6 +334,9 @@
                             @else
                               <span class="fs-xs fw-semibold d-inline-block py-1 px-2 rounded-pill bg-secondary-light text-secondary">Belum dikategorikan</span>
                             @endif
+                            @if($list_buku->rusak_count > 0)
+                              <span class="badge bg-danger-light text-danger ms-1">Rusak: {{ $list_buku->rusak_count }}</span>
+                            @endif
                             <div class="text-muted fs-xs mt-1">Lokasi rak : <i class="fa fa-fw fa-location-dot me-1"></i>{{ $list_buku->lokasi_rak ?: '-' }}</div>
                           </div>
 </td>
@@ -355,6 +374,9 @@
                               @can('faktur.kelola')
                               <button class="btn btn-sm btn-alt-warning me-1" title="Edit" data-bs-toggle="modal" data-bs-target="#modal-block-vcenter-extra-large-tambah-{{ $list_buku->id }}">
                                 <i class="fa fa-pencil"></i>
+                              </button>
+                              <button class="btn btn-sm btn-alt-danger me-1" title="Catat Buku Rusak" data-bs-toggle="modal" data-bs-target="#modal-rusak-{{ $list_buku->id }}">
+                                <i class="fa fa-triangle-exclamation"></i>
                               </button>
                               @endcan
                               @can('stok.koreksi')
@@ -520,6 +542,8 @@
                 <div class="block-content fs-sm mb-2">
                   <div class="row g-3">
                     <div class="col-12 col-md-7">
+                      <div class="mb-2"><strong>Kode Buku:</strong> {{ $list_buku->kode_buku ?: '-' }}</div>
+                      <div class="mb-2"><strong>No Barcode:</strong> <span class="font-monospace">{{ $list_buku->no_barcode }}</span></div>
                       <div class="mb-2"><strong>ISBN:</strong>
                         @if($list_buku->isbn)
                           {{ $list_buku->isbn }}
@@ -531,18 +555,72 @@
                       <div class="mb-2"><strong>Pengarang:</strong> {{ $list_buku->pengarang }}</div>
                       <div class="mb-2"><strong>Penerbit:</strong> {{ $list_buku->penerbit }}</div>
                       <div class="mb-2"><strong>Tahun Terbit:</strong> {{ $list_buku->tahun_terbit }}</div>
-                      <div class="mb-2"><strong>Kategori:</strong> {{ optional($list_buku->kategori)->nama ?: 'Belum dikategorikan' }}</div>
+                      <div class="mb-2"><strong>Kategori:</strong> {{ optional($list_buku->kategori)->nama ?: 'Belum dikategorikan' }}@if($list_buku->sub_kategori) <span class="badge bg-info-light text-info">{{ $list_buku->sub_kategori }}</span>@endif</div>
                       <div class="mb-2"><strong>Lokasi Rak:</strong> {{ $list_buku->lokasi_rak }}</div>
                       <div class="mb-2"><strong>Status:</strong> {{ $list_buku->status }}</div>
                     </div>
                     <div class="col-12 col-md-5 text-center d-flex justify-content-center align-items-center">
+                      @php
+                        $barcodeCode = $list_buku->no_barcode;
+                        $barcodeFmt  = preg_match('/^\d{12,13}$/', (string) $barcodeCode) ? 'EAN13' : 'C128';
+                      @endphp
                       <div class="border rounded p-2 mb-3">
                         <div><strong>Barcode</strong></div>
-                        <img src="data:image/png;base64,{{ DNS1D::getBarcodePNG($list_buku->no_barcode, 'EAN13', 2, 50, [0,0,0], true) }}" class="img-fluid" alt="barcode"><br>
-                        <small id="detail-barcode"></small>
+                        <img src="data:image/png;base64,{{ DNS1D::getBarcodePNG($barcodeCode, $barcodeFmt, 2, 50, [0,0,0], true) }}" class="img-fluid" alt="barcode"><br>
+                        <small class="font-monospace">{{ $barcodeCode }}</small>
                       </div>
                     </div>
                   </div>
+                  <hr class="my-2">
+                  <div class="fw-bold mb-2">Rincian Stok &amp; Kondisi Eksemplar</div>
+                  <div class="row g-2 text-center mb-2">
+                    <div class="col-4 col-md-2">
+                      <div class="border rounded p-2 bg-body-light">
+                        <div class="fs-5 fw-bold">{{ (int) $list_buku->stok_tercatat }}</div>
+                        <div class="fs-xs text-muted">Stok Total</div>
+                      </div>
+                    </div>
+                    <div class="col-4 col-md-2">
+                      <div class="border rounded p-2">
+                        <div class="fs-5 fw-bold text-success">{{ (int) ($list_buku->tersedia_count ?? 0) }}</div>
+                        <div class="fs-xs text-muted">Tersedia</div>
+                      </div>
+                    </div>
+                    <div class="col-4 col-md-2">
+                      <div class="border rounded p-2">
+                        <div class="fs-5 fw-bold text-info">{{ (int) ($list_buku->dipinjam_count ?? 0) }}</div>
+                        <div class="fs-xs text-muted">Dipinjam</div>
+                      </div>
+                    </div>
+                    <div class="col-4 col-md-2">
+                      <div class="border rounded p-2">
+                        <div class="fs-5 fw-bold text-warning">{{ (int) ($list_buku->rusak_perbaikan_count ?? 0) }}</div>
+                        <div class="fs-xs text-muted">Rusak Ringan</div>
+                      </div>
+                    </div>
+                    <div class="col-4 col-md-2">
+                      <div class="border rounded p-2">
+                        <div class="fs-5 fw-bold text-danger">{{ (int) ($list_buku->rusak_berat_count ?? 0) }}</div>
+                        <div class="fs-xs text-muted">Rusak Berat</div>
+                      </div>
+                    </div>
+                    <div class="col-4 col-md-2">
+                      <div class="border rounded p-2">
+                        <div class="fs-5 fw-bold text-secondary">{{ (int) ($list_buku->hilang_count ?? 0) }}</div>
+                        <div class="fs-xs text-muted">Hilang</div>
+                      </div>
+                    </div>
+                  </div>
+                  @if($list_buku->damageLogs && $list_buku->damageLogs->isNotEmpty())
+                    <div class="mt-2">
+                      <div class="fw-semibold fs-xs text-uppercase text-muted mb-1">Catatan Kerusakan Terbaru</div>
+                      <ul class="list-unstyled mb-0 fs-xs">
+                        @foreach($list_buku->damageLogs as $dl)
+                          <li>&bull; {{ optional($dl->tanggal)->format('d/m/Y') }} — <strong>{{ $dl->jenis_kerusakan === 'berat_permanen' ? 'Rusak Berat' : 'Rusak Ringan' }}</strong>: {{ $dl->keterangan }}@if($dl->siswa) ({{ $dl->siswa->nama }})@endif</li>
+                        @endforeach
+                      </ul>
+                    </div>
+                  @endif
                 </div>
                 <div class="block-content block-content-full text-end bg-body">
                   <button type="button" class="btn btn-sm btn-alt-secondary me-1" data-bs-dismiss="modal">Close</button>
@@ -571,6 +649,10 @@
                   <div class="block-content fs-sm">
                     <div class="row">
                       <div class="mb-4">
+                        <label class="col-sm-4 col-form-label">Kode Buku (Opsional)</label>
+                        <input type="text" class="form-control font-monospace" name="kode_buku" placeholder="Biarkan kosong jika tidak dipakai" value="{{ $list_buku->kode_buku }}">
+                      </div>
+                      <div class="mb-4">
                         <label class="col-sm-4 col-form-label">ISBN</label>
                         <input type="text" class="form-control" name="isbn" placeholder="Masukan isbn ..." value="{{ $list_buku->isbn }}">
                       </div>
@@ -595,20 +677,17 @@
                         <input type="text" class="form-control" name="lokasi_rak" placeholder="Masukan lokasi rak ..." value="{{ $list_buku->lokasi_rak }}">
                       </div>
                       <div class="mb-4">
-                        <label class="col-sm-4 col-form-label">Kategori</label>
-                        <select name="kategori_id" class="form-select">
-                          <option value="">Belum dikategorikan</option>
+                        <label class="col-sm-4 col-form-label">Kategori <span class="text-danger">*</span></label>
+                        <select name="kategori_id" class="form-select" required>
                           @foreach (($kategori_list ?? []) as $k)
                             <option value="{{ $k->id }}" {{ $list_buku->kategori_id == $k->id ? 'selected' : '' }}>{{ $k->nama }}</option>
                           @endforeach
                         </select>
+                        <small class="form-text text-muted">Mengubah kategori ke Buku Paket / Buku Bacaan otomatis memperbarui menu &amp; sirkulasi terkait.</small>
                       </div>
                       <div class="mb-4">
-                        <label class="form-label">Jenis Koleksi</label>
-                        <select name="collection_type" class="form-select">
-                          <option value="bacaan" {{ ($list_buku->collection_type ?? 'bacaan') === 'bacaan' ? 'selected' : '' }}>Buku Bacaan</option>
-                          <option value="paket" {{ ($list_buku->collection_type ?? 'bacaan') === 'paket' ? 'selected' : '' }}>Buku Paket (Teks/BOS)</option>
-                        </select>
+                        <label class="form-label">Sub-Kategori / Genre (Opsional)</label>
+                        <input type="text" class="form-control" name="sub_kategori" value="{{ $list_buku->sub_kategori }}" placeholder="Mis. Fiksi, Non-Fiksi, Sains, Referensi">
                       </div>
                       <div class="mb-4">
                         <label class="form-label">Mata Pelajaran (untuk Buku Paket)</label>
@@ -682,6 +761,57 @@
             </div>
           </div>
         </div>
+
+        <!-- Modal Catat Buku Rusak -->
+        <div class="modal fade" id="modal-rusak-{{ $list_buku->id }}" tabindex="-1" aria-hidden="true">
+          <div class="modal-dialog modal-dialog-centered" role="document">
+            <div class="modal-content">
+              <div class="block block-rounded block-transparent mb-0">
+                <div class="block-header block-header-default">
+                  <h3 class="block-title">Catat Buku Rusak</h3>
+                  <div class="block-options">
+                    <button type="button" class="btn-block-option" data-bs-dismiss="modal" aria-label="Close">
+                      <i class="fa fa-fw fa-times"></i>
+                    </button>
+                  </div>
+                </div>
+                <form action="{{ route($prefix . '.buku.catat_rusak') }}" method="POST">
+                  @csrf
+                  <input type="hidden" name="buku_id" value="{{ $list_buku->id }}">
+                  <div class="block-content fs-sm">
+                    <div class="fw-semibold mb-1">{{ $list_buku->judul }}</div>
+                    <div class="text-muted mb-3">Stok tersedia saat ini: <strong>{{ $list_buku->stok }}</strong> eks (Rusak: {{ $list_buku->rusak_count }})</div>
+                    <div class="row g-2 mb-3">
+                      <div class="col-md-6">
+                        <label class="form-label fw-semibold">Jumlah Eksemplar <span class="text-danger">*</span></label>
+                        <input type="number" class="form-control" name="qty" min="1" max="{{ max(1, (int) $list_buku->stok) }}" value="1" required>
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label fw-semibold">Tanggal <span class="text-danger">*</span></label>
+                        <input type="date" class="form-control" name="tanggal" value="{{ now()->toDateString() }}" required>
+                      </div>
+                    </div>
+                    <div class="mb-3">
+                      <label class="form-label fw-semibold">Tingkat Kerusakan <span class="text-danger">*</span></label>
+                      <select name="jenis_kerusakan" class="form-select" required>
+                        <option value="ringan_perbaikan">Rusak Ringan / Dalam Perbaikan (Masih Aset)</option>
+                        <option value="berat_permanen">Rusak Berat / Permanen (Keluar dari Stok Tercatat)</option>
+                      </select>
+                    </div>
+                    <div class="mb-3">
+                      <label class="form-label fw-semibold">Keterangan Kerusakan <span class="text-danger">*</span></label>
+                      <input type="text" class="form-control" name="keterangan" maxlength="255" placeholder="Contoh: Sampul robek / halaman lepas" required>
+                    </div>
+                  </div>
+                  <div class="block-content block-content-full text-end bg-body">
+                    <button type="button" class="btn btn-sm btn-alt-secondary me-1" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="btn btn-sm btn-danger">Catat Buku Rusak</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        </div>
       @endforeach
 
       <!-- Modal Scan Barcode -->
@@ -732,9 +862,9 @@
                 <div class="block-content fs-sm">
                   <div class="row g-3 mb-3">
                     <div class="col-md-6">
-                      <label class="form-label fw-semibold">Kode Buku <span class="text-danger">*</span></label>
+                      <label class="form-label fw-semibold">Kode Buku (Opsional)</label>
                       <input type="text" class="form-control font-monospace" name="kode_buku"
-                             value="{{ old('kode_buku', $kode_buku_berikutnya ?? '') }}" required>
+                             value="{{ old('kode_buku') }}" placeholder="Biarkan kosong jika tidak dipakai">
                     </div>
                     <div class="col-md-6">
                       <label class="form-label fw-semibold">ISBN</label>
@@ -753,11 +883,16 @@
                       <input type="text" class="form-control" name="penerbit" value="{{ old('penerbit') }}" placeholder="Penerbit">
                     </div>
                     <div class="col-md-4">
-                      <label class="form-label fw-semibold">Jenis Koleksi</label>
-                      <select name="collection_type" class="form-select">
-                        <option value="bacaan" {{ old('collection_type', $jenis ?? 'bacaan') === 'bacaan' ? 'selected' : '' }}>Buku Bacaan</option>
-                        <option value="paket" {{ old('collection_type', $jenis ?? '') === 'paket' ? 'selected' : '' }}>Buku Paket (Teks/BOS)</option>
+                      <label class="form-label fw-semibold">Kategori <span class="text-danger">*</span></label>
+                      <select name="kategori_id" class="form-select" required>
+                        @foreach (($kategori_list ?? []) as $k)
+                          <option value="{{ $k->id }}" {{ (string) old('kategori_id') === (string) $k->id || (($jenis ?? '') === 'paket' && $k->nama === 'Buku Paket') ? 'selected' : '' }}>{{ $k->nama }}</option>
+                        @endforeach
                       </select>
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label fw-semibold">Sub-Kategori / Genre</label>
+                      <input type="text" class="form-control" name="sub_kategori" value="{{ old('sub_kategori') }}" placeholder="Mis. Fiksi, Sains, Referensi">
                     </div>
                     <div class="col-md-4">
                       <label class="form-label fw-semibold">Mata Pelajaran (Paket)</label>
@@ -766,15 +901,6 @@
                     <div class="col-md-4">
                       <label class="form-label fw-semibold">Kelas Sasaran (Paket)</label>
                       <input type="text" class="form-control" name="kelas_sasaran" value="{{ old('kelas_sasaran') }}" placeholder="Mis. X / XI / XII">
-                    </div>
-                    <div class="col-md-4">
-                      <label class="form-label fw-semibold">Kategori</label>
-                      <select name="kategori_id" class="form-select">
-                        <option value="">Belum dikategorikan</option>
-                        @foreach (($kategori_list ?? []) as $k)
-                          <option value="{{ $k->id }}" {{ (string) old('kategori_id') === (string) $k->id ? 'selected' : '' }}>{{ $k->nama }}</option>
-                        @endforeach
-                      </select>
                     </div>
                     <div class="col-md-4">
                       <label class="form-label fw-semibold">Lokasi Rak <span class="text-danger">*</span></label>
@@ -924,7 +1050,7 @@
                     <table class="table table-sm table-vcenter">
                       <thead class="bg-body-light">
                         <tr>
-                          <th>Kode</th>
+                          <th>No Barcode</th>
                           <th>Judul</th>
                           <th class="text-center">Qty</th>
                           <th class="text-end">Harga</th>
@@ -934,7 +1060,7 @@
                       <tbody>
                         @foreach ($f->details as $d)
                           <tr>
-                            <td class="font-monospace">{{ optional($d->buku)->kode_buku ?: optional($d->buku)->no_barcode ?: '-' }}</td>
+                            <td class="font-monospace">{{ optional($d->buku)->no_barcode ?: '-' }}</td>
                             <td>{{ optional($d->buku)->judul ?: '(buku sudah dihapus)' }}</td>
                             <td class="text-center">{{ $d->qty }}</td>
                             <td class="text-end">Rp {{ number_format($d->harga, 0, ',', '.') }}</td>
@@ -1063,6 +1189,8 @@
     let ids = getSelectedBooks();
     downloadBtn.disabled = ids.length === 0;
     if (bulkKategoriBtn) bulkKategoriBtn.disabled = ids.length === 0;
+    const bulkHapusBtn = document.getElementById('bulkHapusBtn');
+    if (bulkHapusBtn) bulkHapusBtn.disabled = ids.length === 0;
     selectedCount.textContent = ids.length > 0 ? ids.length + " buku dipilih" : "";
   }
 
@@ -1154,6 +1282,39 @@
     });
     saveSelectedBooks([]);
   });
+
+  // Hapus massal buku terpilih dengan konfirmasi SweetAlert2
+  const bulkHapusBtn = document.getElementById('bulkHapusBtn');
+  if (bulkHapusBtn) {
+    bulkHapusBtn.addEventListener('click', function () {
+      const ids = getSelectedBooks();
+      if (ids.length === 0) return;
+
+      Swal.fire({
+        title: 'Hapus Massal Buku?',
+        text: `Anda akan menghapus ${ids.length} buku terpilih. Lanjutkan?`,
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonColor: '#B22222',
+        cancelButtonColor: '#A9A9A9',
+        confirmButtonText: 'Ya, Hapus',
+        cancelButtonText: 'Batal'
+      }).then((result) => {
+        if (!result.isConfirmed) return;
+        const form = document.getElementById('bulkHapusForm');
+        form.querySelectorAll('input[name="selected[]"][type="hidden"]').forEach(el => el.remove());
+        ids.forEach(id => {
+          const input = document.createElement('input');
+          input.type = 'hidden';
+          input.name = 'selected[]';
+          input.value = id;
+          form.appendChild(input);
+        });
+        saveSelectedBooks([]);
+        form.submit();
+      });
+    });
+  }
 </script>
 <script>
   (function () {
@@ -1199,8 +1360,8 @@
       row.className = 'faktur-row d-flex flex-wrap align-items-end gap-2 bg-white border rounded p-2 mb-2';
       row.innerHTML =
         '<div class="fr-kode">' +
-          '<label class="form-label fs-xs fw-semibold mb-1">Kode Barcode</label>' +
-          '<input type="text" class="form-control form-control-sm font-monospace row-kode" name="items[' + i + '][kode]" placeholder="BK-2026-001" required>' +
+          '<label class="form-label fs-xs fw-semibold mb-1">No Barcode</label>' +
+          '<input type="text" class="form-control form-control-sm font-monospace row-kode" name="items[' + i + '][kode]" placeholder="8990000001270" required>' +
         '</div>' +
         '<div class="fr-judul">' +
           '<label class="form-label fs-xs fw-semibold mb-1">Judul Buku</label>' +

@@ -1,4 +1,4 @@
-﻿@extends('layouts.app')
+@extends('layouts.app')
 
 @section('content')
 @php
@@ -58,6 +58,34 @@
                   @foreach ($opsi['tahun'] as $th)
                     <option value="{{ $th }}" {{ (int) $f['tahun'] === $th ? 'selected' : '' }}>{{ $th }}</option>
                   @endforeach
+                </select>
+              </div>
+
+              <div class="col-6 col-md-3 col-lg-2">
+                <label class="form-label">Dari Tanggal</label>
+                <input type="date" name="dari" value="{{ $f['dari'] ?? '' }}" class="form-control">
+              </div>
+
+              <div class="col-6 col-md-3 col-lg-2">
+                <label class="form-label">Sampai Tanggal</label>
+                <input type="date" name="sampai" value="{{ $f['sampai'] ?? '' }}" class="form-control">
+              </div>
+
+              <div class="col-6 col-md-3 col-lg-2">
+                <label class="form-label">Kategori Buku</label>
+                <select name="kategori" class="form-select">
+                  <option value="">Semua Kategori</option>
+                  <option value="bacaan" {{ ($f['kategori'] ?? '') === 'bacaan' ? 'selected' : '' }}>Buku Bacaan</option>
+                  <option value="paket" {{ ($f['kategori'] ?? '') === 'paket' ? 'selected' : '' }}>Buku Paket</option>
+                </select>
+              </div>
+
+              <div class="col-6 col-md-3 col-lg-2">
+                <label class="form-label">Kondisi</label>
+                <select name="kondisi" class="form-select">
+                  <option value="">Semua Kondisi</option>
+                  <option value="baik" {{ ($f['kondisi'] ?? '') === 'baik' ? 'selected' : '' }}>Baik</option>
+                  <option value="rusak" {{ ($f['kondisi'] ?? '') === 'rusak' ? 'selected' : '' }}>Rusak</option>
                 </select>
               </div>
 
@@ -439,6 +467,103 @@
           </div>
         </div>
       </div>
+
+      {{-- ===== 4. REKAPITULASI STOK KOLEKSI ===== --}}
+      @php $stk = $stok ?? []; @endphp
+      <h5 class="mb-3 mt-4">4. Rekapitulasi Stok Koleksi{{ !empty($label['Kategori']) ? ' — ' . $label['Kategori'] : '' }}</h5>
+      <div class="row g-3 mb-4">
+        <div class="col-6 col-md-4 col-lg-2">
+          <div class="block block-rounded mb-0 h-100">
+            <div class="block-content block-content-full text-center">
+              <div class="fs-2 fw-bold">{{ $stk['total_tercatat'] ?? 0 }}</div>
+              <div class="fs-xs fw-semibold text-uppercase text-muted">Total Stok Tercatat</div>
+              <div class="fs-xs text-muted">{{ $stk['total_judul'] ?? 0 }} judul</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+          <div class="block block-rounded mb-0 h-100">
+            <div class="block-content block-content-full text-center">
+              <div class="fs-2 fw-bold text-success">{{ $stk['tersedia'] ?? 0 }}</div>
+              <div class="fs-xs fw-semibold text-uppercase text-muted">Tersedia</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+          <div class="block block-rounded mb-0 h-100">
+            <div class="block-content block-content-full text-center">
+              <div class="fs-2 fw-bold text-info">{{ $stk['dipinjam'] ?? 0 }}</div>
+              <div class="fs-xs fw-semibold text-uppercase text-muted">Dipinjam</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+          <div class="block block-rounded mb-0 h-100">
+            <div class="block-content block-content-full text-center">
+              <div class="fs-2 fw-bold text-warning">{{ $stk['rusak_perbaikan'] ?? 0 }}</div>
+              <div class="fs-xs fw-semibold text-uppercase text-muted">Rusak (Perbaikan)</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+          <div class="block block-rounded mb-0 h-100">
+            <div class="block-content block-content-full text-center">
+              <div class="fs-2 fw-bold text-danger">{{ $stk['rusak_berat'] ?? 0 }}</div>
+              <div class="fs-xs fw-semibold text-uppercase text-muted">Rusak Berat</div>
+            </div>
+          </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-2">
+          <div class="block block-rounded mb-0 h-100">
+            <div class="block-content block-content-full text-center">
+              <div class="fs-2 fw-bold text-secondary">{{ $stk['hilang'] ?? 0 }}</div>
+              <div class="fs-xs fw-semibold text-uppercase text-muted">Hilang</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      @if (!empty($stk['daftar_rusak']) && count($stk['daftar_rusak']) > 0)
+      <div class="block block-rounded mb-4">
+        <div class="block-header block-header-default">
+          <h3 class="block-title">Daftar Catatan Buku Rusak ({{ $label['Periode'] }})</h3>
+        </div>
+        <div class="block-content">
+          <div class="table-responsive">
+            <table class="table table-sm table-bordered table-striped table-vcenter fs-sm">
+              <thead>
+                <tr>
+                  <th class="text-center" style="width:50px">No</th>
+                  <th>Tanggal</th>
+                  <th>Judul Buku</th>
+                  <th>Jenis Kerusakan</th>
+                  <th>Peminjam</th>
+                  <th>Keterangan</th>
+                </tr>
+              </thead>
+              <tbody>
+                @foreach ($stk['daftar_rusak'] as $i => $dr)
+                  <tr>
+                    <td class="text-center">{{ $i + 1 }}</td>
+                    <td>{{ $tgl($dr->tanggal) }}</td>
+                    <td>{{ optional($dr->buku)->judul ?: '-' }}</td>
+                    <td>
+                      @if ($dr->jenis_kerusakan === 'berat_permanen')
+                        <span class="badge bg-danger">Rusak Berat</span>
+                      @else
+                        <span class="badge bg-warning text-dark">Rusak Ringan</span>
+                      @endif
+                    </td>
+                    <td>{{ optional($dr->siswa)->nama ?: '-' }}</td>
+                    <td>{{ $dr->keterangan }}</td>
+                  </tr>
+                @endforeach
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      @endif
 
     </div>
   </main>
